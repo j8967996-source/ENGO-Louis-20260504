@@ -1,0 +1,18 @@
+{
+  "name": "hhg-engo-linebot",
+  "version": "1.0.0",
+  "description": "HHG LINE Bot AI 客服 - 飯店旅館智能客服",
+  "main": "api/webhook.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@line/bot-sdk": "^9.7.0",
+    "express": "^4.21.0",
+    "dotenv": "^16.4.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
