@@ -1,0 +1,423 @@
+"use client";
+
+import { useEffect, useState, useCallback } from "react";
+import { createClient } from "@/lib/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { toast } from "sonner";
+
+interface TourType {
+  id: string;
+  code: string;
+  name: string;
+}
+interface ServiceItem {
+  id: string;
+  code: string;
+  name: string;
+}
+interface PriceRow {
+  id: string;
+  service_item_id: string;
+  tour_type_id: string;
+  effective_from: string;
+  effective_to: string;
+  tier_unit: string;
+  tier_min: number;
+  tier_max: number | null;
+  unit_price: number;
+  currency: string;
+  service_items: ServiceItem | null;
+  tour_types: TourType | null;
+}
+
+const UNITS = [
+  { value: "day", label: "Day" },
+  { value: "pax", label: "Pax" },
+  { value: "round", label: "Round" },
+];
+
+export default function PricingPage() {
+  const supabase = createClient();
+  const [rows, setRows] = useState<PriceRow[]>([]);
+  const [tourTypes, setTourTypes] = useState<TourType[]>([]);
+  const [serviceItems, setServiceItems] = useState<ServiceItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<Partial<PriceRow> | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Filters
+  const [filterTourType, setFilterTourType] = useState<string>("all");
+  const [filterService, setFilterService] = useState<string>("all");
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    const [priceRes, ttRes, siRes] = await Promise.all([
+      supabase
+        .from("service_item_prices")
+        .select("*, service_items(id, code, name), tour_types(id, code, name)")
+        .order("effective_from", { ascending: false }),
+      supabase.from("tour_types").select("id, code, name").eq("active", true).order("code"),
+      supabase.from("service_items").select("id, code, name").eq("active", true).order("code"),
+    ]);
+    setRows((priceRes.data as PriceRow[]) || []);
+    setTourTypes(ttRes.data || []);
+    setServiceItems(siRes.data || []);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  const filtered = rows.filter((r) => {
+    if (filterTourType !== "all" && r.tour_type_id !== filterTourType) return false;
+    if (filterService !== "all" && r.service_item_id !== filterService) return false;
+    return true;
+  });
+
+  function openNew() {
+    setEditing({
+      tier_unit: "pax",
+      tier_min: 1,
+      currency: "PHP",
+    });
+    setDialogOpen(true);
+  }
+
+  function openEdit(row: PriceRow) {
+    setEditing({ ...row });
+    setDialogOpen(true);
+  }
+
+  async function handleSave() {
+    if (!editing) return;
+    setSaving(true);
+    const { id, service_items, tour_types, ...payload } = editing as any;
+    let error;
+    if (id) {
+      ({ error } = await supabase
+        .from("service_item_prices")
+        .update(payload)
+        .eq("id", id));
+    } else {
+      ({ error } = await supabase.from("service_item_prices").insert(payload));
+    }
+    if (error) toast.error(error.message);
+    else {
+      toast.success(id ? "Updated" : "Created");
+      setDialogOpen(false);
+      fetchData();
+    }
+    setSaving(false);
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm("Delete this price tier?")) return;
+    const { error } = await supabase
+      .from("service_item_prices")
+      .delete()
+      .eq("id", id);
+    if (error) toast.error(error.message);
+    else fetchData();
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">Pricing</h1>
+        <Button onClick={openNew}>Add Price Tier</Button>
+      </div>
+
+      <div className="flex gap-4">
+        <Select value={filterTourType} onValueChange={(v) => setFilterTourType(v ?? "all")}>
+          <SelectTrigger className="w-[200px]">
+            <SelectValue placeholder="All Tour Types" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Tour Types</SelectItem>
+            {tourTypes.map((t) => (
+              <SelectItem key={t.id} value={t.id}>
+                {t.code} - {t.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={filterService} onValueChange={(v) => setFilterService(v ?? "all")}>
+          <SelectTrigger className="w-[200px]">
+            <SelectValue placeholder="All Services" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Services</SelectItem>
+            {serviceItems.map((s) => (
+              <SelectItem key={s.id} value={s.id}>
+                {s.code} - {s.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Tour Type</TableHead>
+              <TableHead>Service</TableHead>
+              <TableHead>Effective Period</TableHead>
+              <TableHead>Tier Unit</TableHead>
+              <TableHead>Min</TableHead>
+              <TableHead>Max</TableHead>
+              <TableHead className="text-right">Unit Price</TableHead>
+              <TableHead className="w-[100px]" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {loading ? (
+              <TableRow>
+                <TableCell colSpan={8} className="text-center text-muted-foreground">
+                  Loading...
+                </TableCell>
+              </TableRow>
+            ) : filtered.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={8} className="text-center text-muted-foreground">
+                  No price tiers found
+                </TableCell>
+              </TableRow>
+            ) : (
+              filtered.map((r) => (
+                <TableRow key={r.id}>
+                  <TableCell>{r.tour_types?.code || "-"}</TableCell>
+                  <TableCell>{r.service_items?.code || "-"}</TableCell>
+                  <TableCell>
+                    {r.effective_from} ~ {r.effective_to}
+                  </TableCell>
+                  <TableCell>{UNITS.find((u) => u.value === r.tier_unit)?.label}</TableCell>
+                  <TableCell>{r.tier_min}</TableCell>
+                  <TableCell>{r.tier_max ?? "∞"}</TableCell>
+                  <TableCell className="text-right">
+                    {r.currency} {Number(r.unit_price).toLocaleString()}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex gap-1">
+                      <Button variant="ghost" size="sm" onClick={() => openEdit(r)}>
+                        Edit
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive"
+                        onClick={() => handleDelete(r.id)}
+                      >
+                        Del
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {(editing as any)?.id ? "Edit Price Tier" : "New Price Tier"}
+            </DialogTitle>
+          </DialogHeader>
+          {editing && (
+            <div className="space-y-4 py-2">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Tour Type</Label>
+                  <Select
+                    value={editing.tour_type_id || ""}
+                    onValueChange={(v) =>
+                      setEditing((p) => (p && v ? { ...p, tour_type_id: v } : p))
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {tourTypes.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.code} - {t.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Service Item</Label>
+                  <Select
+                    value={editing.service_item_id || ""}
+                    onValueChange={(v) =>
+                      setEditing((p) => (p && v ? { ...p, service_item_id: v } : p))
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {serviceItems.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.code} - {s.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Effective From</Label>
+                  <Input
+                    type="date"
+                    value={editing.effective_from || ""}
+                    onChange={(e) =>
+                      setEditing((p) =>
+                        p ? { ...p, effective_from: e.target.value } : p
+                      )
+                    }
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Effective To</Label>
+                  <Input
+                    type="date"
+                    value={editing.effective_to || ""}
+                    onChange={(e) =>
+                      setEditing((p) =>
+                        p ? { ...p, effective_to: e.target.value } : p
+                      )
+                    }
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-4">
+                <div className="space-y-2">
+                  <Label>Tier Unit</Label>
+                  <Select
+                    value={editing.tier_unit || "pax"}
+                    onValueChange={(v) =>
+                      setEditing((p) => (p && v ? { ...p, tier_unit: v } : p))
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {UNITS.map((u) => (
+                        <SelectItem key={u.value} value={u.value}>
+                          {u.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Tier Min</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={editing.tier_min ?? 1}
+                    onChange={(e) =>
+                      setEditing((p) =>
+                        p ? { ...p, tier_min: parseInt(e.target.value) || 1 } : p
+                      )
+                    }
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Tier Max</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    placeholder="∞"
+                    value={editing.tier_max ?? ""}
+                    onChange={(e) =>
+                      setEditing((p) =>
+                        p
+                          ? {
+                              ...p,
+                              tier_max: e.target.value
+                                ? parseInt(e.target.value)
+                                : null,
+                            }
+                          : p
+                      )
+                    }
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Unit Price</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={editing.unit_price ?? ""}
+                    onChange={(e) =>
+                      setEditing((p) =>
+                        p
+                          ? { ...p, unit_price: parseFloat(e.target.value) || 0 }
+                          : p
+                      )
+                    }
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Currency</Label>
+                  <Input
+                    value={editing.currency || "PHP"}
+                    onChange={(e) =>
+                      setEditing((p) =>
+                        p ? { ...p, currency: e.target.value } : p
+                      )
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleSave} disabled={saving}>
+              {saving ? "Saving..." : "Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

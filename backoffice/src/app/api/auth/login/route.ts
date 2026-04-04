@@ -1,0 +1,198 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createServiceClient } from "@/lib/supabase/server";
+
+export async function POST(request: NextRequest) {
+  try {
+    const { username, password } = await request.json();
+
+    if (!username || !password) {
+      return NextResponse.json(
+        { error: "Username and password are required" },
+        { status: 400 }
+      );
+    }
+
+    const acuBaseUrl = process.env.ACU_BASE_URL;
+    if (!acuBaseUrl) {
+      return NextResponse.json(
+        { error: "ERP not configured" },
+        { status: 500 }
+      );
+    }
+
+    const supabase = await createServiceClient();
+
+    // Step 1: Check if user is authorized in backoffice_users
+    const { data: boUser, error: boError } = await supabase
+      .from("backoffice_users")
+      .select("id, username, display_name, role, active")
+      .ilike("username", username)
+      .single();
+
+    if (boError || !boUser) {
+      return NextResponse.json(
+        { error: "You are not authorized to access this system" },
+        { status: 403 }
+      );
+    }
+
+    if (!boUser.active) {
+      return NextResponse.json(
+        { error: "Your account has been deactivated" },
+        { status: 403 }
+      );
+    }
+
+    // Step 2: Authenticate against Acumatica ERP
+    const loginPayload: Record<string, string> = {
+      name: username,
+      password: password,
+    };
+    if (process.env.ACU_TENANT) {
+      loginPayload.tenant = process.env.ACU_TENANT;
+    }
+
+    const acuRes = await fetch(`${acuBaseUrl}/entity/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(loginPayload),
+    });
+
+    if (!acuRes.ok) {
+      return NextResponse.json(
+        { error: "Invalid ERP credentials" },
+        { status: 401 }
+      );
+    }
+
+    // Extract Acumatica session cookies for logout
+    const acuCookies = acuRes.headers.getSetCookie?.() || [];
+    const acuSessionCookie = acuCookies.join("; ");
+
+    // Step 3: Create/sign-in Supabase Auth session
+    const email = `${username.toLowerCase()}@erp.local`;
+    let session;
+
+    const { data: signInData, error: signInError } =
+      await supabase.auth.signInWithPassword({ email, password });
+
+    if (signInError) {
+      // User might not exist in Supabase Auth — create
+      const { error: signUpError } =
+        await supabase.auth.admin.createUser({
+          email,
+          password: password,
+          email_confirm: true,
+          user_metadata: {
+            username: boUser.username,
+            display_name: boUser.display_name,
+            role: boUser.role,
+            source: "acumatica",
+          },
+        });
+
+      if (signUpError) {
+        // Already exists but password changed in ERP — sync password
+        if (signUpError.message?.includes("already been registered")) {
+          const { data: users } = await supabase.auth.admin.listUsers();
+          const existing = users?.users?.find((u) => u.email === email);
+          if (existing) {
+            await supabase.auth.admin.updateUserById(existing.id, {
+              password: password,
+              user_metadata: {
+                username: boUser.username,
+                display_name: boUser.display_name,
+                role: boUser.role,
+                source: "acumatica",
+              },
+            });
+            const { data: retryData, error: retryError } =
+              await supabase.auth.signInWithPassword({ email, password });
+            if (retryError) {
+              return NextResponse.json(
+                { error: "Authentication failed" },
+                { status: 401 }
+              );
+            }
+            session = retryData.session;
+          }
+        } else {
+          return NextResponse.json(
+            { error: "Failed to create user session" },
+            { status: 500 }
+          );
+        }
+      } else {
+        const { data: newSignIn } = await supabase.auth.signInWithPassword({
+          email,
+          password,
+        });
+        session = newSignIn?.session;
+      }
+    } else {
+      // Update metadata in case role changed
+      const authUser = signInData.user;
+      if (authUser && authUser.user_metadata?.role !== boUser.role) {
+        await supabase.auth.admin.updateUserById(authUser.id, {
+          user_metadata: {
+            username: boUser.username,
+            display_name: boUser.display_name,
+            role: boUser.role,
+            source: "acumatica",
+          },
+        });
+      }
+      session = signInData.session;
+    }
+
+    if (!session) {
+      return NextResponse.json(
+        { error: "Failed to establish session" },
+        { status: 500 }
+      );
+    }
+
+    // Step 4: Logout from Acumatica (we only needed to verify credentials)
+    try {
+      await fetch(`${acuBaseUrl}/entity/auth/logout`, {
+        method: "POST",
+        headers: { Cookie: acuSessionCookie },
+      });
+    } catch {
+      // Non-critical
+    }
+
+    // Step 5: Set Supabase auth cookies
+    const response = NextResponse.json({
+      ok: true,
+      user: {
+        username: boUser.username,
+        display_name: boUser.display_name,
+        role: boUser.role,
+      },
+    });
+
+    response.cookies.set("sb-access-token", session.access_token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: session.expires_in,
+      path: "/",
+    });
+    response.cookies.set("sb-refresh-token", session.refresh_token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      maxAge: 60 * 60 * 24 * 30,
+      path: "/",
+    });
+
+    return response;
+  } catch (err) {
+    console.error("Login error:", err);
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 }
+    );
+  }
+}

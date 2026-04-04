@@ -1,0 +1,127 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
+import { Badge } from "@/components/ui/badge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { toast } from "sonner";
+
+interface Booking {
+  id: string;
+  booking_number: string;
+  start_date: string;
+  end_date: string;
+  representative_name: string;
+  status: string;
+  tour_types: { code: string; name: string } | null;
+  groups: { group_number: string } | null;
+  booking_guides: { role: string; guides: { name: string } }[];
+}
+
+export default function BookingsListPage() {
+  const supabase = createClient();
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchBookings();
+  }, []);
+
+  async function fetchBookings() {
+    setLoading(true);
+    const { data, error } = await supabase
+      .from("bookings")
+      .select(
+        "id, booking_number, start_date, end_date, representative_name, status, tour_types(code, name), groups(group_number), booking_guides(role, guides(name))"
+      )
+      .order("start_date", { ascending: false });
+    if (error) toast.error(error.message);
+    else setBookings((data as unknown as Booking[]) || []);
+    setLoading(false);
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-semibold text-[#111827]">Bookings</h1>
+        <a
+          href="/bookings/new"
+          className="rounded-lg bg-[#74a2b4] px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#628d9e]"
+        >
+          + New Booking
+        </a>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Booking #</TableHead>
+              <TableHead>Period</TableHead>
+              <TableHead>Representative</TableHead>
+              <TableHead>Tour Type</TableHead>
+              <TableHead>Group</TableHead>
+              <TableHead>Guide</TableHead>
+              <TableHead>Status</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {loading ? (
+              <TableRow>
+                <TableCell colSpan={7} className="text-center text-muted-foreground">
+                  Loading...
+                </TableCell>
+              </TableRow>
+            ) : bookings.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={7} className="text-center text-muted-foreground">
+                  No bookings found
+                </TableCell>
+              </TableRow>
+            ) : (
+              bookings.map((b) => (
+                <TableRow key={b.id} className="cursor-pointer hover:bg-[#f9fafb]">
+                  <TableCell>
+                    <a href={`/bookings/${b.id}`} className="font-medium text-[#74a2b4] hover:underline">
+                      {b.booking_number}
+                    </a>
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {b.start_date} ~ {b.end_date}
+                  </TableCell>
+                  <TableCell>{b.representative_name}</TableCell>
+                  <TableCell>{b.tour_types?.code || "-"}</TableCell>
+                  <TableCell>
+                    {b.groups ? (
+                      <Badge variant="outline">{b.groups.group_number}</Badge>
+                    ) : (
+                      "-"
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {b.booking_guides
+                      ?.filter((g) => g.role === "guide")
+                      .map((g) => g.guides?.name)
+                      .join(", ") || "-"}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={b.status === "open" ? "default" : "secondary"}>
+                      {b.status}
+                    </Badge>
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}
