@@ -103,8 +103,8 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
 
     if (isNew) {
       // Generate booking number: BK-yyMMdd-XXX using tour start date
-      const sd = new Date(form.start_date);
-      const prefix = `BK-${String(sd.getFullYear()).slice(2)}${String(sd.getMonth() + 1).padStart(2, "0")}${String(sd.getDate()).padStart(2, "0")}`;
+      const [yy, mm, dd] = form.start_date.split("-");
+      const prefix = `BK-${yy.slice(2)}${mm}${dd}`;
       const { count } = await supabase
         .from("bookings")
         .select("id", { count: "exact", head: true })

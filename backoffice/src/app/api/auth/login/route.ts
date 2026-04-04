@@ -30,6 +30,7 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (boError || !boUser) {
+      console.error("backoffice_users lookup failed:", boError?.message, "username:", username);
       return NextResponse.json(
         { error: "You are not authorized to access this system" },
         { status: 403 }
@@ -162,7 +163,24 @@ export async function POST(request: NextRequest) {
       // Non-critical
     }
 
-    // Step 5: Set Supabase auth cookies
+    // Step 5: Set Supabase auth cookies (must match @supabase/ssr format)
+    const projectRef = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
+      .replace("https://", "")
+      .split(".")[0];
+    const cookieName = `sb-${projectRef}-auth-token`;
+
+    // Supabase SSR stores the session as a JSON-encoded cookie
+    // For large tokens it chunks them: sb-xxx-auth-token.0, sb-xxx-auth-token.1, etc.
+    const cookieValue = JSON.stringify({
+      access_token: session.access_token,
+      refresh_token: session.refresh_token,
+      expires_at: Math.floor(Date.now() / 1000) + session.expires_in,
+      expires_in: session.expires_in,
+      token_type: "bearer",
+      type: "access",
+      user: session.user,
+    });
+
     const response = NextResponse.json({
       ok: true,
       user: {
@@ -172,20 +190,31 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    response.cookies.set("sb-access-token", session.access_token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: session.expires_in,
-      path: "/",
-    });
-    response.cookies.set("sb-refresh-token", session.refresh_token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 30,
-      path: "/",
-    });
+    // Chunk the cookie if needed (browsers have ~4096 byte limit per cookie)
+    const chunkSize = 3500;
+    if (cookieValue.length <= chunkSize) {
+      response.cookies.set(cookieName, cookieValue, {
+        httpOnly: false,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        maxAge: session.expires_in,
+        path: "/",
+      });
+    } else {
+      const chunks = [];
+      for (let i = 0; i < cookieValue.length; i += chunkSize) {
+        chunks.push(cookieValue.slice(i, i + chunkSize));
+      }
+      chunks.forEach((chunk, i) => {
+        response.cookies.set(`${cookieName}.${i}`, chunk, {
+          httpOnly: false,
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "lax",
+          maxAge: session.expires_in,
+          path: "/",
+        });
+      });
+    }
 
     return response;
   } catch (err) {

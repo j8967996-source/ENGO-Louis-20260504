@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { toDateStr, todayPH } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -95,12 +96,12 @@ export default function CalendarPage() {
   }, []);
 
   async function fetchData() {
-    const startOfMonth = currentMonth.toISOString().split("T")[0];
-    const endOfMonth = new Date(
+    const startOfMonth = toDateStr(currentMonth);
+    const endOfMonth = toDateStr(new Date(
       currentMonth.getFullYear(),
       currentMonth.getMonth() + 1,
       0
-    ).toISOString().split("T")[0];
+    ));
 
     const [bookingRes, groupRes] = await Promise.all([
       supabase
@@ -185,7 +186,7 @@ export default function CalendarPage() {
               ? grps.find((g) => g.id === bk.group_id) || bk
               : bk);
             for (let d = new Date(startD); d <= endD; d.setDate(d.getDate() + 1)) {
-              const ds = d.toISOString().split("T")[0];
+              const ds = toDateStr(d);
               if (ds < effectiveStart || ds > effectiveEnd) {
                 shadows.push({
                   date: ds,
@@ -250,26 +251,26 @@ export default function CalendarPage() {
   }
 
   function entriesOnDay(date: Date) {
-    const d = date.toISOString().split("T")[0];
+    const d = toDateStr(date);
     return filteredEntries.filter((g) => g.start_date <= d && g.end_date >= d);
   }
 
   function shadowsOnDay(date: Date) {
-    const d = date.toISOString().split("T")[0];
+    const d = toDateStr(date);
     return flightShadows.filter((s) => s.date === d);
   }
 
   // Band rendering helpers
   function isStartDay(entry: CalendarEntry, date: Date) {
-    return entry.start_date === date.toISOString().split("T")[0];
+    return entry.start_date === toDateStr(date);
   }
   function isEndDay(entry: CalendarEntry, date: Date) {
-    return entry.end_date === date.toISOString().split("T")[0];
+    return entry.end_date === toDateStr(date);
   }
 
   // Quick-add
   function openQuickAdd(date: Date) {
-    const d = date.toISOString().split("T")[0];
+    const d = toDateStr(date);
     setQuickAddDate(d);
     setQuickAddForm({ start_date: d, end_date: d, tour_type_id: "", representative_name: "" });
     setQuickAddType("booking");
@@ -282,10 +283,10 @@ export default function CalendarPage() {
     }
     setQuickAddSaving(true);
 
-    const sd = new Date(quickAddForm.start_date);
+    const [yy, mm, dd] = quickAddForm.start_date.split("-");
     const prefix = quickAddType === "booking"
-      ? `BK-${String(sd.getFullYear()).slice(2)}${String(sd.getMonth() + 1).padStart(2, "0")}${String(sd.getDate()).padStart(2, "0")}`
-      : `GR-${String(sd.getFullYear()).slice(2)}${String(sd.getMonth() + 1).padStart(2, "0")}${String(sd.getDate()).padStart(2, "0")}`;
+      ? `BK-${yy.slice(2)}${mm}${dd}`
+      : `GR-${yy.slice(2)}${mm}${dd}`;
 
     const table = quickAddType === "booking" ? "bookings" : "groups";
     const numCol = quickAddType === "booking" ? "booking_number" : "group_number";
@@ -324,7 +325,7 @@ export default function CalendarPage() {
     setPopover({ entry, x: rect.left, y: rect.bottom + 4 });
   }
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = todayPH();
 
   return (
     <div className="space-y-5">
@@ -334,9 +335,9 @@ export default function CalendarPage() {
         <div className="flex items-center gap-3">
           <button
             onClick={() => {
-              const d = new Date();
-              setQuickAddDate(d.toISOString().split("T")[0]);
-              setQuickAddForm({ start_date: d.toISOString().split("T")[0], end_date: d.toISOString().split("T")[0], tour_type_id: "", representative_name: "" });
+              const td = todayPH();
+              setQuickAddDate(td);
+              setQuickAddForm({ start_date: td, end_date: td, tour_type_id: "", representative_name: "" });
               setQuickAddOpen(true);
             }}
             className="rounded-lg bg-[#83ccbb] px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#6fbfac]"
@@ -385,7 +386,7 @@ export default function CalendarPage() {
             </div>
           ))}
           {calendarCells.map((date, i) => {
-            const isToday = date && date.toISOString().split("T")[0] === today;
+            const isToday = date && toDateStr(date) === today;
             const dayEntries = date ? entriesOnDay(date) : [];
             const dayShadows = date ? shadowsOnDay(date) : [];
             return (

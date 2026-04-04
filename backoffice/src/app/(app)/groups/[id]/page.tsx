@@ -128,8 +128,8 @@ export default function GroupDetailPage() {
     let groupId = group?.id;
 
     if (isNew) {
-      const sd = new Date(form.start_date);
-      const prefix = `GR-${String(sd.getFullYear()).slice(2)}${String(sd.getMonth() + 1).padStart(2, "0")}${String(sd.getDate()).padStart(2, "0")}`;
+      const [yy, mm, dd] = form.start_date.split("-");
+      const prefix = `GR-${yy.slice(2)}${mm}${dd}`;
       const { count } = await supabase.from("groups").select("id", { count: "exact", head: true }).like("group_number", `${prefix}%`);
       const group_number = `${prefix}-${String((count || 0) + 1).padStart(3, "0")}`;
       const { data, error } = await supabase.from("groups").insert({ ...payload, group_number }).select("id").single();

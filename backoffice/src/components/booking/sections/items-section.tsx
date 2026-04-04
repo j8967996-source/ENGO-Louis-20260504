@@ -82,11 +82,11 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
 
     if (!templates || templates.length === 0) return;
 
-    const startDate = new Date(booking.start_date);
+    const [sy, sm, sd] = booking.start_date.split("-").map(Number);
     const rows = templates.map((t: any) => {
-      const itemDate = new Date(startDate);
+      const itemDate = new Date(sy, sm - 1, sd);
       if (t.day_number) itemDate.setDate(itemDate.getDate() + t.day_number - 1);
-      const dateStr = itemDate.toISOString().split("T")[0];
+      const dateStr = itemDate.toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
 
       return {
         booking_id: booking.id,
