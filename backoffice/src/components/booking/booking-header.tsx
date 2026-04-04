@@ -44,6 +44,8 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
   const [groups, setGroups] = useState<Group[]>([]);
   const [guides, setGuides] = useState<Guide[]>([]);
 
+  const [optionsLoaded, setOptionsLoaded] = useState(false);
+
   const [form, setForm] = useState({
     start_date: booking?.start_date || "",
     end_date: booking?.end_date || "",
@@ -52,6 +54,7 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
     special_notes: booking?.special_notes || "",
     group_id: booking?.group_id || "",
     tour_type_id: booking?.tour_type_id || "",
+    is_custom: (booking as any)?.is_custom || false,
   });
 
   const [selectedGuides, setSelectedGuides] = useState<string[]>(
@@ -70,6 +73,7 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
       setTourTypes(ttRes.data || []);
       setGroups(grpRes.data || []);
       setGuides(guideRes.data || []);
+      setOptionsLoaded(true);
     });
   }, []);
 
@@ -92,14 +96,15 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
       special_notes: form.special_notes || null,
       group_id: form.group_id || null,
       tour_type_id: form.tour_type_id,
+      is_custom: form.is_custom,
     };
 
     let bookingId = booking?.id;
 
     if (isNew) {
-      // Generate booking number: BK-yyMMdd-XXX
-      const now = new Date();
-      const prefix = `BK-${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+      // Generate booking number: BK-yyMMdd-XXX using tour start date
+      const sd = new Date(form.start_date);
+      const prefix = `BK-${String(sd.getFullYear()).slice(2)}${String(sd.getMonth() + 1).padStart(2, "0")}${String(sd.getDate()).padStart(2, "0")}`;
       const { count } = await supabase
         .from("bookings")
         .select("id", { count: "exact", head: true })
@@ -170,8 +175,11 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs font-medium text-[#6b7280]">Tour Type *</Label>
-          <Select value={form.tour_type_id} onValueChange={(v) => setField("tour_type_id", v ?? "")}>
-            <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+          <Select
+            value={optionsLoaded ? form.tour_type_id : undefined}
+            onValueChange={(v) => setField("tour_type_id", v ?? "")}
+          >
+            <SelectTrigger><SelectValue placeholder={optionsLoaded ? "Select..." : "Loading..."} /></SelectTrigger>
             <SelectContent>
               {tourTypes.map((t) => (
                 <SelectItem key={t.id} value={t.id}>{t.code} - {t.name}</SelectItem>
@@ -189,15 +197,30 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs font-medium text-[#6b7280]">Group (Merged)</Label>
-          <Select value={form.group_id} onValueChange={(v) => setField("group_id", v ?? "")}>
-            <SelectTrigger><SelectValue placeholder="None (standalone)" /></SelectTrigger>
+          <Select
+            value={optionsLoaded ? (form.group_id || "__none__") : undefined}
+            onValueChange={(v) => setField("group_id", v === "__none__" ? "" : (v ?? ""))}
+          >
+            <SelectTrigger><SelectValue placeholder={optionsLoaded ? "None (standalone)" : "Loading..."} /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="">None</SelectItem>
+              <SelectItem value="__none__">None (standalone)</SelectItem>
               {groups.map((g) => (
                 <SelectItem key={g.id} value={g.id}>{g.group_number}</SelectItem>
               ))}
             </SelectContent>
           </Select>
+        </div>
+        <div className="space-y-1.5">
+          <Label className="text-xs font-medium text-[#6b7280]">Custom Group</Label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={form.is_custom}
+              onChange={(e) => setForm((prev) => ({ ...prev, is_custom: e.target.checked }))}
+              className="h-4 w-4 rounded border-[#d1d5db] text-[#74a2b4] focus:ring-[#74a2b4]"
+            />
+            <span className="text-sm text-[#6b7280]">Mark as custom / private group</span>
+          </label>
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs font-medium text-[#6b7280]">Guides</Label>

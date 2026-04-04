@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +22,7 @@ export interface BookingData {
   tour_type_id: string;
   status: string;
   created_by: string | null;
+  is_custom: boolean;
   tour_types: { id: string; code: string; name: string } | null;
   groups: { id: string; group_number: string } | null;
   booking_guides: {
@@ -34,6 +35,7 @@ export interface BookingData {
 
 export default function BookingDetailPage() {
   const params = useParams();
+  const router = useRouter();
   const id = params.id as string;
   const isNew = id === "new";
   const supabase = createClient();
@@ -91,9 +93,11 @@ export default function BookingDetailPage() {
         booking={booking}
         isNew={isNew}
         onSaved={(updated) => {
-          setBooking(updated);
           if (isNew) {
-            window.history.replaceState(null, "", `/bookings/${updated.id}`);
+            // Navigate to the new booking page so tabs render correctly
+            router.replace(`/bookings/${updated.id}`);
+          } else {
+            setBooking(updated);
           }
         }}
       />

@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useState, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 
 const transactionItems = [
   { title: "Calendar", href: "/", icon: "📅" },
@@ -18,9 +20,53 @@ const masterItems = [
   { title: "Users", href: "/masters/users" },
 ];
 
+interface Notification {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  booking_id: string | null;
+  is_read: boolean;
+  created_at: string;
+}
+
 export function AppSidebar({ username }: { username: string }) {
   const pathname = usePathname();
   const router = useRouter();
+  const supabase = createClient();
+
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [showNotifications, setShowNotifications] = useState(false);
+
+  const fetchNotifications = useCallback(async () => {
+    const { data, count } = await supabase
+      .from("notifications")
+      .select("*", { count: "exact" })
+      .eq("is_read", false)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    setNotifications((data as Notification[]) || []);
+    setUnreadCount(count || 0);
+  }, []);
+
+  useEffect(() => {
+    fetchNotifications();
+    // Poll every 30 seconds for new notifications
+    const interval = setInterval(fetchNotifications, 30000);
+    return () => clearInterval(interval);
+  }, [fetchNotifications]);
+
+  async function markAsRead(id: string) {
+    await supabase.from("notifications").update({ is_read: true }).eq("id", id);
+    fetchNotifications();
+  }
+
+  async function markAllRead() {
+    await supabase.from("notifications").update({ is_read: true }).eq("is_read", false);
+    fetchNotifications();
+    setShowNotifications(false);
+  }
 
   function isActive(href: string) {
     if (href === "/") return pathname === "/";
@@ -34,14 +80,79 @@ export function AppSidebar({ username }: { username: string }) {
 
   return (
     <aside className="fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col bg-[#74a2b4]">
-      {/* Logo */}
-      <div className="flex h-[60px] items-center gap-3 border-b border-white/20 px-5">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/25">
-          <span className="text-sm font-bold text-white">H</span>
+      {/* Logo + Notification Bell */}
+      <div className="flex h-[60px] items-center justify-between border-b border-white/20 px-5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/25">
+            <span className="text-sm font-bold text-white">H</span>
+          </div>
+          <div>
+            <h1 className="text-sm font-semibold text-white">El Nido Go</h1>
+            <p className="text-[11px] text-white/60">Back Office</p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-sm font-semibold text-white">El Nido Go</h1>
-          <p className="text-[11px] text-white/60">Back Office</p>
+        {/* Notification Bell */}
+        <div className="relative">
+          <button
+            onClick={() => setShowNotifications(!showNotifications)}
+            className="relative rounded-md p-1.5 text-white/70 transition-colors hover:bg-white/15 hover:text-white"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            {unreadCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                {unreadCount > 9 ? "9+" : unreadCount}
+              </span>
+            )}
+          </button>
+
+          {/* Notification Dropdown */}
+          {showNotifications && (
+            <div className="absolute right-0 top-full mt-2 w-80 rounded-xl border border-[#e5e7eb] bg-white shadow-lg z-[100]">
+              <div className="flex items-center justify-between border-b border-[#e5e7eb] px-4 py-3">
+                <span className="text-sm font-semibold text-[#111827]">Notifications</span>
+                {unreadCount > 0 && (
+                  <button onClick={markAllRead} className="text-[11px] text-[#74a2b4] hover:underline">
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              <div className="max-h-[400px] overflow-y-auto">
+                {notifications.length === 0 ? (
+                  <div className="p-6 text-center text-sm text-[#9ca3af]">No new notifications</div>
+                ) : (
+                  notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className="border-b border-[#f3f4f6] px-4 py-3 hover:bg-[#f9fafb] cursor-pointer"
+                      onClick={() => {
+                        markAsRead(n.id);
+                        if (n.booking_id) {
+                          router.push(`/bookings/${n.booking_id}`);
+                          setShowNotifications(false);
+                        }
+                      }}
+                    >
+                      <div className="flex items-start gap-2">
+                        <span className="mt-0.5 text-base">
+                          {n.type === "room_change" ? "🏨" : "🔔"}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs font-semibold text-[#111827]">{n.title}</div>
+                          <div className="mt-0.5 text-[11px] text-[#6b7280] whitespace-pre-line">{n.message}</div>
+                          <div className="mt-1 text-[10px] text-[#9ca3af]">
+                            {new Date(n.created_at).toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

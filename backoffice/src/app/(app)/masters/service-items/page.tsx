@@ -27,6 +27,10 @@ interface ServiceItem {
   transaction_code_id: string | null;
   transaction_codes: TransactionCode | null;
   color: string;
+  category: string | null;
+  subcategory: string | null;
+  capacity_min: number | null;
+  capacity_max: number | null;
   active: boolean;
 }
 
@@ -34,6 +38,14 @@ const UNIT_TYPES = [
   { value: "day", label: "Day" },
   { value: "pax", label: "Pax (person)" },
   { value: "round", label: "Round" },
+];
+
+const CATEGORIES = [
+  { value: "Hotel", label: "Hotel" },
+  { value: "Tour", label: "Tour" },
+  { value: "Transportation", label: "Transportation" },
+  { value: "Meal", label: "Meal" },
+  { value: "Other", label: "Other" },
 ];
 
 const SERVICE_COLORS = [
@@ -70,11 +82,37 @@ function ServiceItemForm({
     <div className="space-y-4 py-2">
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-2">
+          <Label>Category</Label>
+          <Select
+            value={data.category || "Other"}
+            onValueChange={(v) => onChange("category", v)}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {CATEGORIES.map((c) => (
+                <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-2">
+          <Label>Subcategory</Label>
+          <Input
+            value={data.subcategory || ""}
+            onChange={(e) => onChange("subcategory", e.target.value)}
+            placeholder="e.g. HSR, inland tour, AP-TOWN"
+          />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
           <Label>Code</Label>
           <Input
             value={data.code || ""}
             onChange={(e) => onChange("code", e.target.value)}
-            placeholder="e.g. HOTEL"
+            placeholder="e.g. HSR-DLX"
           />
         </div>
         <div className="space-y-2">
@@ -82,7 +120,7 @@ function ServiceItemForm({
           <Input
             value={data.name || ""}
             onChange={(e) => onChange("name", e.target.value)}
-            placeholder="e.g. Hotel Booking"
+            placeholder="e.g. Deluxe Room"
           />
         </div>
       </div>
@@ -108,7 +146,7 @@ function ServiceItemForm({
         <div className="space-y-2">
           <Label>Transaction Code</Label>
           <Select
-            value={data.transaction_code_id || ""}
+            value={data.transaction_code_id || undefined}
             onValueChange={(v) => onChange("transaction_code_id", v)}
           >
             <SelectTrigger>
@@ -124,6 +162,28 @@ function ServiceItemForm({
           </Select>
         </div>
       </div>
+      {data.category === "Hotel" && (
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label>Capacity Min (pax)</Label>
+            <Input
+              type="number"
+              value={data.capacity_min ?? ""}
+              onChange={(e) => onChange("capacity_min", e.target.value ? parseInt(e.target.value) : null)}
+              placeholder="e.g. 1"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>Capacity Max (pax)</Label>
+            <Input
+              type="number"
+              value={data.capacity_max ?? ""}
+              onChange={(e) => onChange("capacity_max", e.target.value ? parseInt(e.target.value) : null)}
+              placeholder="e.g. 4"
+            />
+          </div>
+        </div>
+      )}
       <div className="space-y-2">
         <Label>Display Color</Label>
         <div className="flex flex-wrap gap-2">
@@ -154,6 +214,16 @@ export default function ServiceItemsPage() {
       table="service_items"
       select="*, transaction_codes(id, code, name)"
       columns={[
+        {
+          key: "category",
+          label: "Category",
+          render: (r) => (
+            <span>
+              {r.category || "-"}
+              {r.subcategory && <span className="ml-1 text-[#9ca3af]">/ {r.subcategory}</span>}
+            </span>
+          ),
+        },
         { key: "code", label: "Code" },
         { key: "name", label: "Name" },
         {
@@ -163,11 +233,11 @@ export default function ServiceItemsPage() {
             UNIT_TYPES.find((u) => u.value === r.unit_type)?.label || r.unit_type,
         },
         {
-          key: "transaction_code_id",
-          label: "Transaction Code",
+          key: "capacity_min",
+          label: "Capacity",
           render: (r) =>
-            r.transaction_codes
-              ? `${r.transaction_codes.code} - ${r.transaction_codes.name}`
+            r.capacity_min || r.capacity_max
+              ? `${r.capacity_min ?? "?"}-${r.capacity_max ?? "?"} pax`
               : "-",
         },
         {
@@ -181,7 +251,7 @@ export default function ServiceItemsPage() {
           ),
         },
       ]}
-      defaultValues={{ unit_type: "day", color: "#6B7280", active: true }}
+      defaultValues={{ unit_type: "day", color: "#6B7280", category: "Other", active: true }}
       orderBy={{ column: "code", ascending: true }}
       renderForm={(data, onChange) => (
         <ServiceItemForm data={data} onChange={onChange} />

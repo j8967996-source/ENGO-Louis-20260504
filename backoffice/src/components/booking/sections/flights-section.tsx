@@ -26,12 +26,23 @@ interface Flight {
   notes: string | null;
 }
 
-export function FlightsSection({ bookingId }: { bookingId: string }) {
+interface FlightsSectionProps {
+  bookingId: string;
+  startDate?: string;
+  endDate?: string;
+  groupStartDate?: string;
+  groupEndDate?: string;
+}
+
+export function FlightsSection({ bookingId, startDate, endDate, groupStartDate, groupEndDate }: FlightsSectionProps) {
   const supabase = createClient();
   const [flights, setFlights] = useState<Flight[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Partial<Flight> | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const rangeStart = groupStartDate || startDate;
+  const rangeEnd = groupEndDate || endDate;
 
   const fetch = useCallback(async () => {
     const { data } = await supabase.from("flights").select("*").eq("booking_id", bookingId).order("flight_date");
@@ -43,6 +54,11 @@ export function FlightsSection({ bookingId }: { bookingId: string }) {
   function openNew() {
     setEditing({ type: "pickup" });
     setDialogOpen(true);
+  }
+
+  function isOutsideRange(flightDate: string): boolean {
+    if (!rangeStart || !rangeEnd) return false;
+    return flightDate < rangeStart || flightDate > rangeEnd;
   }
 
   async function handleSave() {
@@ -91,26 +107,38 @@ export function FlightsSection({ bookingId }: { bookingId: string }) {
         <TableBody>
           {flights.length === 0 ? (
             <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground">No flights</TableCell></TableRow>
-          ) : flights.map((f) => (
-            <TableRow key={f.id}>
-              <TableCell>
-                <Badge variant={f.type === "pickup" ? "default" : "secondary"}>
-                  {f.type === "pickup" ? "Pickup" : "Dropoff"}
-                </Badge>
-              </TableCell>
-              <TableCell>{f.flight_date}</TableCell>
-              <TableCell>{f.flight_time || "-"}</TableCell>
-              <TableCell>{f.departure_airport}</TableCell>
-              <TableCell>{f.arrival_airport}</TableCell>
-              <TableCell className="max-w-[150px] truncate">{f.notes || "-"}</TableCell>
-              <TableCell>
-                <div className="flex gap-2">
-                  <button onClick={() => { setEditing({ ...f }); setDialogOpen(true); }} className="text-xs text-[#74a2b4] hover:underline">Edit</button>
-                  <button onClick={() => handleDelete(f.id)} className="text-xs text-red-500 hover:underline">Del</button>
-                </div>
-              </TableCell>
-            </TableRow>
-          ))}
+          ) : flights.map((f) => {
+            const outside = isOutsideRange(f.flight_date);
+            return (
+              <TableRow key={f.id} className={outside ? "bg-amber-50" : ""}>
+                <TableCell>
+                  <Badge variant={f.type === "pickup" ? "default" : "secondary"}>
+                    {f.type === "pickup" ? "Pickup" : "Dropoff"}
+                  </Badge>
+                </TableCell>
+                <TableCell>
+                  <span className={outside ? "font-bold text-amber-600" : ""}>
+                    {f.flight_date}
+                  </span>
+                  {outside && (
+                    <span className="ml-1.5 inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                      ⚠ Outside group dates
+                    </span>
+                  )}
+                </TableCell>
+                <TableCell>{f.flight_time || "-"}</TableCell>
+                <TableCell>{f.departure_airport}</TableCell>
+                <TableCell>{f.arrival_airport}</TableCell>
+                <TableCell className="max-w-[150px] truncate">{f.notes || "-"}</TableCell>
+                <TableCell>
+                  <div className="flex gap-2">
+                    <button onClick={() => { setEditing({ ...f }); setDialogOpen(true); }} className="text-xs text-[#74a2b4] hover:underline">Edit</button>
+                    <button onClick={() => handleDelete(f.id)} className="text-xs text-red-500 hover:underline">Del</button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
 

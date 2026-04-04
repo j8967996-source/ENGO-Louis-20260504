@@ -55,6 +55,7 @@ export default function GroupDetailPage() {
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
 
+  const [optionsLoaded, setOptionsLoaded] = useState(false);
   const [form, setForm] = useState({
     start_date: "", end_date: "", tour_type_id: "", notes: "",
   });
@@ -68,6 +69,7 @@ export default function GroupDetailPage() {
     ]).then(([ttRes, gRes]) => {
       setTourTypes(ttRes.data || []);
       setGuides(gRes.data || []);
+      setOptionsLoaded(true);
     });
     if (!isNew) fetchGroup();
   }, [id]);
@@ -126,8 +128,8 @@ export default function GroupDetailPage() {
     let groupId = group?.id;
 
     if (isNew) {
-      const now = new Date();
-      const prefix = `GR-${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+      const sd = new Date(form.start_date);
+      const prefix = `GR-${String(sd.getFullYear()).slice(2)}${String(sd.getMonth() + 1).padStart(2, "0")}${String(sd.getDate()).padStart(2, "0")}`;
       const { count } = await supabase.from("groups").select("id", { count: "exact", head: true }).like("group_number", `${prefix}%`);
       const group_number = `${prefix}-${String((count || 0) + 1).padStart(3, "0")}`;
       const { data, error } = await supabase.from("groups").insert({ ...payload, group_number }).select("id").single();
@@ -178,8 +180,8 @@ export default function GroupDetailPage() {
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-medium text-[#6b7280]">Tour Type *</Label>
-            <Select value={form.tour_type_id} onValueChange={(v) => setForm((p) => ({ ...p, tour_type_id: v ?? "" }))}>
-              <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+            <Select value={optionsLoaded ? form.tour_type_id : undefined} onValueChange={(v) => setForm((p) => ({ ...p, tour_type_id: v ?? "" }))}>
+              <SelectTrigger><SelectValue placeholder={optionsLoaded ? "Select..." : "Loading..."} /></SelectTrigger>
               <SelectContent>
                 {tourTypes.map((t) => (<SelectItem key={t.id} value={t.id}>{t.code} - {t.name}</SelectItem>))}
               </SelectContent>

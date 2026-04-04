@@ -34,12 +34,15 @@ interface ServiceItem {
   name: string;
   color: string;
   unit_type: string;
+  category: string | null;
+  subcategory: string | null;
 }
 
 export function ItemsSection({ booking }: { booking: BookingData }) {
   const supabase = createClient();
   const [items, setItems] = useState<OrderItem[]>([]);
   const [serviceItems, setServiceItems] = useState<ServiceItem[]>([]);
+  const [serviceItemsLoaded, setServiceItemsLoaded] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Partial<OrderItem> | null>(null);
   const [saving, setSaving] = useState(false);
@@ -57,8 +60,8 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
 
   useEffect(() => {
     fetchItems();
-    supabase.from("service_items").select("id, code, name, color, unit_type").eq("active", true).order("code")
-      .then(({ data }) => setServiceItems(data || []));
+    supabase.from("service_items").select("id, code, name, color, unit_type, category, subcategory").eq("active", true).order("category").order("subcategory").order("code")
+      .then(({ data }) => { setServiceItems(data || []); setServiceItemsLoaded(true); });
   }, [fetchItems]);
 
   // Load template items if none exist yet
@@ -247,7 +250,7 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
               <div className="space-y-1.5">
                 <Label>Service Item *</Label>
                 <Select
-                  value={editing.service_item_id || ""}
+                  value={serviceItemsLoaded ? (editing.service_item_id || undefined) : undefined}
                   onValueChange={async (v) => {
                     if (!v) return;
                     const price = editing.service_date ? await resolvePrice(v, editing.service_date) : 0;
@@ -255,16 +258,40 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
                   }}
                   disabled={editing.is_template_item}
                 >
-                  <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+                  <SelectTrigger><SelectValue placeholder={serviceItemsLoaded ? "Select..." : "Loading..."} /></SelectTrigger>
                   <SelectContent>
-                    {serviceItems.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        <span className="flex items-center gap-2">
-                          <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: s.color }} />
-                          {s.code} - {s.name} ({s.unit_type})
-                        </span>
-                      </SelectItem>
-                    ))}
+                    {(() => {
+                      const groups: Record<string, ServiceItem[]> = {};
+                      serviceItems.forEach((s) => {
+                        const cat = s.category || "Other";
+                        if (!groups[cat]) groups[cat] = [];
+                        groups[cat].push(s);
+                      });
+                      const cats = Object.keys(groups);
+                      if (cats.length <= 1 && cats[0] === "Other") {
+                        return serviceItems.map((s) => (
+                          <SelectItem key={s.id} value={s.id}>
+                            <span className="flex items-center gap-2">
+                              <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: s.color }} />
+                              {s.code} - {s.name} ({s.unit_type})
+                            </span>
+                          </SelectItem>
+                        ));
+                      }
+                      return cats.map((cat) => (
+                        <div key={cat}>
+                          <div className="px-2 py-1.5 text-xs font-semibold text-[#9ca3af] uppercase tracking-wide">{cat}</div>
+                          {groups[cat].map((s) => (
+                            <SelectItem key={s.id} value={s.id}>
+                              <span className="flex items-center gap-2">
+                                <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: s.color }} />
+                                {s.subcategory ? `[${s.subcategory}] ` : ""}{s.code} - {s.name} ({s.unit_type})
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </div>
+                      ));
+                    })()}
                   </SelectContent>
                 </Select>
               </div>
