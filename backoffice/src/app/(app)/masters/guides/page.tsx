@@ -21,16 +21,15 @@ interface Guide {
 }
 
 const COLORS = [
-  { label: "Blue", value: "#3B82F6" },
-  { label: "Red", value: "#EF4444" },
-  { label: "Green", value: "#22C55E" },
-  { label: "Purple", value: "#A855F7" },
-  { label: "Orange", value: "#F97316" },
-  { label: "Pink", value: "#EC4899" },
-  { label: "Teal", value: "#14B8A6" },
-  { label: "Yellow", value: "#EAB308" },
-  { label: "Indigo", value: "#6366F1" },
-  { label: "Cyan", value: "#06B6D4" },
+  { label: "Steel Blue",  value: "#6a9cac" },
+  { label: "Sage Green",  value: "#7aaa7a" },
+  { label: "Dusty Rose",  value: "#d4848c" },
+  { label: "Gold",        value: "#f59e0b" },
+  { label: "Lavender",    value: "#9888cc" },
+  { label: "Peach",       value: "#d4946c" },
+  { label: "Sky Blue",    value: "#6aaed4" },
+  { label: "Mint",        value: "#6ab8a8" },
+  { label: "Mauve",       value: "#c47898" },
 ];
 
 export default function GuidesPage() {
@@ -60,7 +59,7 @@ export default function GuidesPage() {
         },
         { key: "phone", label: "Phone" },
       ]}
-      defaultValues={{ role: "guide", calendar_color: "#3B82F6", active: true }}
+      defaultValues={{ role: "guide", calendar_color: "#a8c4cc", active: true }}
       orderBy={{ column: "name", ascending: true }}
       renderForm={(data, onChange) => (
         <div className="space-y-4 py-2">

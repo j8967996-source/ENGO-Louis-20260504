@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { Trash2, Pencil } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +13,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -24,6 +26,7 @@ interface Guest {
   age: number | null;
   passport_file_url: string | null;
   is_cancelled: boolean;
+  birthday: string | null;
 }
 
 export function GuestsSection({ bookingId }: { bookingId: string }) {
@@ -32,6 +35,8 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Partial<Guest> | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Guest | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const fetch = useCallback(async () => {
     const { data } = await supabase
@@ -45,14 +50,15 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
   useEffect(() => { fetch(); }, [fetch]);
 
   function openNew() {
-    setEditing({ is_cancelled: false });
+    setEditing({ is_cancelled: false, birthday: null });
     setDialogOpen(true);
   }
 
   async function handleSave() {
     if (!editing?.name_en) { toast.error("English name is required"); return; }
     setSaving(true);
-    const { id, ...payload } = editing as any;
+    const { id, birthday, ...rest } = editing as any;
+    const payload = { ...rest, ...(birthday ? { birthday } : {}) };
     let error;
     if (id) {
       ({ error } = await supabase.from("guests").update(payload).eq("id", id));
@@ -62,6 +68,15 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
     if (error) toast.error(error.message);
     else { toast.success("Saved"); setDialogOpen(false); fetch(); }
     setSaving(false);
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    await supabase.from("guests").delete().eq("id", deleteTarget.id);
+    setDeleteTarget(null);
+    setDeleting(false);
+    fetch();
   }
 
   async function toggleCancel(g: Guest) {
@@ -88,7 +103,7 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
             <TableHead>English Name</TableHead>
             <TableHead>Chinese Name</TableHead>
             <TableHead>Age</TableHead>
-            <TableHead>Passport</TableHead>
+            <TableHead>Birthday</TableHead>
             <TableHead>Status</TableHead>
             <TableHead className="w-[80px]" />
           </TableRow>
@@ -101,7 +116,9 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
               <TableCell className="font-medium">{g.name_en}</TableCell>
               <TableCell>{g.name_zh || "-"}</TableCell>
               <TableCell>{g.age ?? "-"}</TableCell>
-              <TableCell>{g.passport_file_url ? "Uploaded" : "-"}</TableCell>
+              <TableCell>
+                {g.birthday ? <span title={g.birthday}>🎂 {g.birthday.slice(5)}</span> : "-"}
+              </TableCell>
               <TableCell>
                 <Badge
                   variant={g.is_cancelled ? "destructive" : "default"}
@@ -112,8 +129,14 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
                 </Badge>
               </TableCell>
               <TableCell>
-                <button onClick={() => { setEditing({ ...g }); setDialogOpen(true); }}
-                  className="text-xs text-[#74a2b4] hover:underline">Edit</button>
+                <div className="flex items-center gap-1">
+                  <Button variant="ghost" size="sm" onClick={() => { setEditing({ ...g }); setDialogOpen(true); }}>
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-600 hover:bg-red-50" onClick={() => setDeleteTarget(g)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </TableCell>
             </TableRow>
           ))}
@@ -137,6 +160,24 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
                 <Label>Age</Label>
                 <Input type="number" value={editing.age ?? ""} onChange={(e) => setEditing((p) => p ? { ...p, age: e.target.value ? parseInt(e.target.value) : null } : p)} />
               </div>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={!!editing.birthday}
+                    onChange={(e) => setEditing((p) => p ? { ...p, birthday: e.target.checked ? "" : null } : p)}
+                    className="h-4 w-4 rounded border-[#d1d5db] accent-[#74a2b4]"
+                  />
+                  <span className="text-sm font-medium">🎂 Birthday</span>
+                </label>
+                {editing.birthday !== null && editing.birthday !== undefined && (
+                  <Input
+                    type="date"
+                    value={editing.birthday || ""}
+                    onChange={(e) => setEditing((p) => p ? { ...p, birthday: e.target.value || null } : p)}
+                  />
+                )}
+              </div>
             </div>
           )}
           <DialogFooter>
@@ -144,6 +185,18 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
             <button onClick={handleSave} disabled={saving} className="rounded-md bg-[#74a2b4] px-4 py-2 text-sm font-medium text-white hover:bg-[#628d9e] disabled:opacity-50">
               {saving ? "Saving..." : "Save"}
             </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Delete Guest?</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">{deleteTarget?.name_en} — This action cannot be undone.</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
+              {deleting ? "Deleting..." : "Delete"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

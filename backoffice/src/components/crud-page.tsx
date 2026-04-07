@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { Trash2, Pencil } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,7 +38,7 @@ interface CrudPageProps<T extends { id: string }> {
     onChange: (field: string, value: any) => void
   ) => React.ReactNode;
   defaultValues?: Partial<T>;
-  orderBy?: { column: string; ascending?: boolean };
+  orderBy?: { column: string; ascending?: boolean } | { column: string; ascending?: boolean }[];
 }
 
 export function CrudPage<T extends { id: string; active?: boolean }>({
@@ -55,13 +56,18 @@ export function CrudPage<T extends { id: string; active?: boolean }>({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Partial<T> | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<T | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const orderByArr = Array.isArray(orderBy) ? orderBy : [orderBy];
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from(table)
-      .select(select)
-      .order(orderBy.column, { ascending: orderBy.ascending ?? false });
+    let query = supabase.from(table).select(select);
+    for (const o of orderByArr) {
+      query = query.order(o.column, { ascending: o.ascending ?? false });
+    }
+    const { data, error } = await query;
     if (error) {
       toast.error("Failed to load data");
       console.error(error);
@@ -69,7 +75,8 @@ export function CrudPage<T extends { id: string; active?: boolean }>({
       setRows((data as unknown as T[]) || []);
     }
     setLoading(false);
-  }, [table, select, orderBy.column, orderBy.ascending]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [table, select]);
 
   useEffect(() => {
     fetchRows();
@@ -119,6 +126,20 @@ export function CrudPage<T extends { id: string; active?: boolean }>({
     setSaving(false);
   }
 
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    const { error } = await supabase.from(table).delete().eq("id", deleteTarget.id);
+    if (error) {
+      toast.error(error.message);
+    } else {
+      toast.success("Deleted");
+      setDeleteTarget(null);
+      fetchRows();
+    }
+    setDeleting(false);
+  }
+
   async function handleToggleActive(row: T) {
     const { error } = await supabase
       .from(table)
@@ -137,7 +158,7 @@ export function CrudPage<T extends { id: string; active?: boolean }>({
         <h1 className="text-lg font-semibold text-[#111827]">{title}</h1>
         <button
           onClick={openNew}
-          className="rounded-lg bg-[#83ccbb] px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#6fbfac]"
+          className="rounded-lg bg-[#74a2b4] px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#628d9e]"
         >
           + Add New
         </button>
@@ -195,13 +216,23 @@ export function CrudPage<T extends { id: string; active?: boolean }>({
                     )}
                   </TableCell>
                   <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => openEdit(row)}
-                    >
-                      Edit
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openEdit(row)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-red-400 hover:text-red-600 hover:bg-red-50"
+                        onClick={() => setDeleteTarget(row)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))
@@ -227,6 +258,27 @@ export function CrudPage<T extends { id: string; active?: boolean }>({
             </Button>
             <Button onClick={handleSave} disabled={saving}>
               {saving ? "Saving..." : "Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Delete {title}?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">This action cannot be undone.</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleDelete}
+              disabled={deleting}
+            >
+              {deleting ? "Deleting..." : "Delete"}
             </Button>
           </DialogFooter>
         </DialogContent>

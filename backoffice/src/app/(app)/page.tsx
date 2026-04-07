@@ -28,6 +28,7 @@ interface CalendarEntry {
   start_date: string;
   end_date: string;
   representative_name?: string;
+  representative_contact?: string;
   tour_type: { code: string; name: string } | null;
   tour_type_id: string;
   type: "booking" | "group";
@@ -61,18 +62,23 @@ export default function CalendarPage() {
 
   // Quick-add state
   const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [quickAddType, setQuickAddType] = useState<"booking" | "group">("booking");
+  const [quickAddType, setQuickAddType] = useState<"booking" | "group" | "dayoff">("booking");
   const [quickAddDate, setQuickAddDate] = useState("");
   const [quickAddForm, setQuickAddForm] = useState({
     start_date: "", end_date: "", tour_type_id: "", representative_name: "",
   });
+  const [quickAddDayoffGuide, setQuickAddDayoffGuide] = useState("");
   const [quickAddSaving, setQuickAddSaving] = useState(false);
+
+  // Day offs
+  const [dayoffs, setDayoffs] = useState<{ id: string; guide_id: string; start_date: string; end_date: string; guides: { name: string; calendar_color: string } }[]>([]);
 
   // Flight extended stay shadows
   const [flightShadows, setFlightShadows] = useState<{ date: string; bookingNumber: string; color: string; type: string }[]>([]);
 
   // Popover preview state
   const [popover, setPopover] = useState<{ entry: CalendarEntry; x: number; y: number } | null>(null);
+  const [popoverDetail, setPopoverDetail] = useState<{ pax: number; bookings: { id: string; number: string; pax: number }[] } | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -88,7 +94,7 @@ export default function CalendarPage() {
   useEffect(() => {
     function handleClick(e: MouseEvent) {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        setPopover(null);
+        setPopover(null); setPopoverDetail(null);
       }
     }
     document.addEventListener("mousedown", handleClick);
@@ -103,11 +109,11 @@ export default function CalendarPage() {
       0
     ));
 
-    const [bookingRes, groupRes] = await Promise.all([
+    const [bookingRes, groupRes, dayoffRes] = await Promise.all([
       supabase
         .from("bookings")
         .select(
-          "id, booking_number, start_date, end_date, representative_name, tour_type_id, group_id, is_custom, tour_types(code, name), booking_guides(role, guides(name, calendar_color))"
+          "id, booking_number, start_date, end_date, representative_name, representative_contact, tour_type_id, group_id, is_custom, tour_types(code, name), booking_guides(role, guides(name, calendar_color))"
         )
         .or(`and(start_date.lte.${endOfMonth},end_date.gte.${startOfMonth})`),
       supabase
@@ -116,7 +122,13 @@ export default function CalendarPage() {
           "id, group_number, start_date, end_date, tour_type_id, tour_types(code, name), group_guides(role, guides(name, calendar_color))"
         )
         .or(`and(start_date.lte.${endOfMonth},end_date.gte.${startOfMonth})`),
+      supabase
+        .from("guide_dayoffs")
+        .select("id, guide_id, start_date, end_date, guides(name, calendar_color)")
+        .or(`and(start_date.lte.${endOfMonth},end_date.gte.${startOfMonth})`),
     ]);
+
+    setDayoffs((dayoffRes.data || []) as any);
 
     const bookings: CalendarEntry[] = (bookingRes.data || []).map((b: any) => ({
       id: b.id,
@@ -124,6 +136,7 @@ export default function CalendarPage() {
       start_date: b.start_date,
       end_date: b.end_date,
       representative_name: b.representative_name,
+      representative_contact: b.representative_contact,
       tour_type: b.tour_types,
       tour_type_id: b.tour_type_id,
       type: "booking" as const,
@@ -274,14 +287,31 @@ export default function CalendarPage() {
     setQuickAddDate(d);
     setQuickAddForm({ start_date: d, end_date: d, tour_type_id: "", representative_name: "" });
     setQuickAddType("booking");
+    setQuickAddDayoffGuide("");
     setQuickAddOpen(true);
   }
 
   async function handleQuickAdd() {
-    if (!quickAddForm.start_date || !quickAddForm.end_date || !quickAddForm.tour_type_id) {
-      toast.error("Fill required fields"); return;
-    }
     setQuickAddSaving(true);
+
+    if (quickAddType === "dayoff") {
+      if (!quickAddForm.start_date || !quickAddForm.end_date || !quickAddDayoffGuide) {
+        toast.error("Fill required fields"); setQuickAddSaving(false); return;
+      }
+      const { error } = await supabase.from("guide_dayoffs").insert({
+        guide_id: quickAddDayoffGuide,
+        start_date: quickAddForm.start_date,
+        end_date: quickAddForm.end_date,
+      });
+      if (error) toast.error(error.message);
+      else { toast.success("Day off saved"); setQuickAddOpen(false); fetchData(); }
+      setQuickAddSaving(false);
+      return;
+    }
+
+    if (!quickAddForm.start_date || !quickAddForm.end_date || !quickAddForm.tour_type_id) {
+      toast.error("Fill required fields"); setQuickAddSaving(false); return;
+    }
 
     const [yy, mm, dd] = quickAddForm.start_date.split("-");
     const prefix = quickAddType === "booking"
@@ -311,24 +341,47 @@ export default function CalendarPage() {
       toast.success(`${quickAddType === "booking" ? "Booking" : "Group"} ${number} created`);
       setQuickAddOpen(false);
       fetchData();
-      // Navigate to detail
       window.location.href = quickAddType === "booking" ? `/bookings/${data.id}` : `/groups/${data.id}`;
     }
     setQuickAddSaving(false);
   }
 
   // Popover
-  function handleEntryClick(e: React.MouseEvent, entry: CalendarEntry) {
+  async function handleEntryClick(e: React.MouseEvent, entry: CalendarEntry) {
     e.preventDefault();
     e.stopPropagation();
     const rect = (e.target as HTMLElement).getBoundingClientRect();
     setPopover({ entry, x: rect.left, y: rect.bottom + 4 });
+    setPopoverDetail(null);
+
+    if (entry.type === "group") {
+      // Fetch bookings in this group + their pax
+      const { data: bkgs } = await supabase
+        .from("bookings")
+        .select("id, booking_number, guests(id, is_cancelled)")
+        .eq("group_id", entry.id);
+      const bookings = (bkgs || []).map((b: any) => ({
+        id: b.id,
+        number: b.booking_number,
+        pax: (b.guests || []).filter((g: any) => !g.is_cancelled).length,
+      }));
+      const pax = bookings.reduce((s: number, b: any) => s + b.pax, 0);
+      setPopoverDetail({ pax, bookings });
+    } else {
+      // Fetch pax for this booking
+      const { count } = await supabase
+        .from("guests")
+        .select("id", { count: "exact", head: true })
+        .eq("booking_id", entry.id)
+        .eq("is_cancelled", false);
+      setPopoverDetail({ pax: count || 0, bookings: [] });
+    }
   }
 
   const today = todayPH();
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold text-[#111827]">Calendar</h1>
@@ -340,7 +393,7 @@ export default function CalendarPage() {
               setQuickAddForm({ start_date: td, end_date: td, tour_type_id: "", representative_name: "" });
               setQuickAddOpen(true);
             }}
-            className="rounded-lg bg-[#83ccbb] px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#6fbfac]"
+            className="rounded-lg bg-[#74a2b4] px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#628d9e]"
           >
             + Quick Add
           </button>
@@ -375,8 +428,9 @@ export default function CalendarPage() {
       </div>
 
       {/* Calendar Grid */}
-      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]">
-        <div className="grid grid-cols-7">
+      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]" style={{ height: "calc(100vh - 200px)" }}>
+        {/* Day headers */}
+        <div className="grid shrink-0 grid-cols-7">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
             <div
               key={d}
@@ -385,6 +439,9 @@ export default function CalendarPage() {
               {d}
             </div>
           ))}
+        </div>
+        {/* Day cells */}
+        <div className="grid grid-cols-7" style={{ gridTemplateRows: `repeat(${Math.ceil(calendarCells.length / 7)}, 1fr)`, height: "calc(100% - 37px)" }}>
           {calendarCells.map((date, i) => {
             const isToday = date && toDateStr(date) === today;
             const dayEntries = date ? entriesOnDay(date) : [];
@@ -392,7 +449,7 @@ export default function CalendarPage() {
             return (
               <div
                 key={i}
-                className={`min-h-[110px] border-b border-r border-[#e5e7eb] p-1 ${
+                className={`border-b border-r border-[#e5e7eb] p-1 overflow-hidden ${
                   date ? "bg-white cursor-pointer hover:bg-[#fafbfc]" : "bg-[#f9fafb]"
                 } ${isToday ? "ring-2 ring-inset ring-[#83ccbb]/40" : ""}`}
                 onDoubleClick={() => date && openQuickAdd(date)}
@@ -402,6 +459,25 @@ export default function CalendarPage() {
                     <div className={`mb-0.5 text-[11px] font-medium ${isToday ? "text-[#83ccbb]" : "text-[#9ca3af]"}`}>
                       {date.getDate()}
                     </div>
+                    {/* Guide day offs */}
+                    {dayoffs.filter((d) => d.start_date <= toDateStr(date) && d.end_date >= toDateStr(date)).map((d: any) => {
+                      const dateStr = toDateStr(date);
+                      const isStart = d.start_date === dateStr;
+                      const isEnd = d.end_date === dateStr;
+                      return (
+                        <div key={d.id}
+                          className={`mb-px flex items-center gap-1 py-[3px] text-[10px] font-medium bg-[#d1d5db] text-[#6b7280] ${
+                            isStart && isEnd ? "rounded-md px-1.5 mx-0.5"
+                            : isStart ? "rounded-l-md pl-1.5 pr-0"
+                            : isEnd ? "rounded-r-md pl-0 pr-1.5 mr-0.5"
+                            : "px-0"
+                          }`}
+                          style={{ marginLeft: isStart ? "2px" : "0", marginRight: isEnd ? "2px" : "0", borderRight: (isEnd && !isStart) ? "3px solid rgba(0,0,0,0.2)" : undefined }}
+                        >
+                          {isStart && <><span className="italic font-bold">zz</span><span className="truncate">{d.guides?.name} off</span></>}
+                        </div>
+                      );
+                    })}
                     {/* Flight extended stay shadows */}
                     {dayShadows.length > 0 && (
                       <div className="space-y-px mb-px">
@@ -443,13 +519,14 @@ export default function CalendarPage() {
                               backgroundColor: color,
                               marginLeft: isStart ? "2px" : "0",
                               marginRight: isEnd ? "2px" : "0",
+                              borderRight: (isEnd && !isStart) ? "3px solid rgba(255,255,255,0.6)" : undefined,
                             }}
                             title={`${entry.number} - ${entry.tour_type?.name || ""}`}
                           >
                             {isStart && (
                               <span className="truncate">
                                 {entry.type === "group" ? "★ " : ""}
-                                {entry.is_custom ? "🔒 " : ""}
+                                {entry.is_custom ? "♥ " : ""}
                                 {entry.number}
                               </span>
                             )}
@@ -488,9 +565,9 @@ export default function CalendarPage() {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold text-[#111827]">{popover.entry.number}</span>
-              <Badge variant={popover.entry.type === "group" ? "default" : "secondary"}>
-                {popover.entry.type === "group" ? "Group" : "Booking"}
-              </Badge>
+              <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${popover.entry.type === "group" ? "bg-[#74a2b4]/20 text-[#74a2b4]" : "bg-[#f3f4f6] text-[#6b7280]"}`}>
+                {popover.entry.type === "group" ? "★ Group" : "Booking"}
+              </span>
             </div>
             {popover.entry.tour_type && (
               <div className="text-xs text-[#6b7280]">
@@ -500,9 +577,9 @@ export default function CalendarPage() {
             <div className="text-xs text-[#6b7280]">
               {popover.entry.start_date} ~ {popover.entry.end_date}
             </div>
-            {popover.entry.representative_name && (
+            {(popover.entry.representative_contact || popover.entry.representative_name) && (
               <div className="text-xs text-[#6b7280]">
-                Rep: {popover.entry.representative_name}
+                {popover.entry.representative_contact || popover.entry.representative_name}
               </div>
             )}
             {popover.entry.guides.length > 0 && (
@@ -515,8 +592,29 @@ export default function CalendarPage() {
                 ))}
               </div>
             )}
+            {popoverDetail ? (
+              <div className="space-y-1.5 rounded-lg bg-[#f9fafb] px-3 py-2">
+                <div className="text-xs font-medium text-[#111827]">
+                  Total Pax: <span className="text-[#74a2b4]">{popoverDetail.pax} pax</span>
+                </div>
+                {popoverDetail.bookings.length > 0 && (
+                  <div className="space-y-0.5">
+                    {popoverDetail.bookings.map((b) => (
+                      <div key={b.id} className="flex items-center justify-between text-[11px] text-[#6b7280]">
+                        <a href={`/bookings/${b.id}`} className="hover:text-[#74a2b4] hover:underline">{b.number}</a>
+                        <span>{b.pax} pax</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-[11px] text-[#9ca3af]">Loading...</div>
+            )}
             {popover.entry.is_custom && (
-              <div className="text-[10px] font-medium text-amber-600">Custom / Private Group</div>
+              <div className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-600">
+                ♥ Custom / Private Group
+              </div>
             )}
             <div className="flex gap-2 pt-1">
               <a
@@ -545,11 +643,12 @@ export default function CalendarPage() {
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">
               <Label>Type</Label>
-              <Select value={quickAddType} onValueChange={(v) => setQuickAddType(v as "booking" | "group")}>
+              <Select value={quickAddType} onValueChange={(v) => setQuickAddType(v as "booking" | "group" | "dayoff")}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="booking">Booking</SelectItem>
                   <SelectItem value="group">Group</SelectItem>
+                  <SelectItem value="dayoff">zz Guide Day Off</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -563,28 +662,61 @@ export default function CalendarPage() {
                 <Input type="date" value={quickAddForm.end_date} onChange={(e) => setQuickAddForm((p) => ({ ...p, end_date: e.target.value }))} />
               </div>
             </div>
-            <div className="space-y-1.5">
-              <Label>Tour Type *</Label>
-              <Select value={quickAddForm.tour_type_id || undefined} onValueChange={(v) => setQuickAddForm((p) => ({ ...p, tour_type_id: v ?? "" }))}>
-                <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
-                <SelectContent>
-                  {tourTypes.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>{t.code} - {t.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {quickAddType === "booking" && (
+            {quickAddType === "dayoff" ? (
               <div className="space-y-1.5">
-                <Label>Representative Name</Label>
-                <Input value={quickAddForm.representative_name} onChange={(e) => setQuickAddForm((p) => ({ ...p, representative_name: e.target.value }))} placeholder="Optional (defaults to TBD)" />
+                <Label>Guide *</Label>
+                <Select value={guides.length > 0 ? (quickAddDayoffGuide || undefined) : undefined} onValueChange={(v) => setQuickAddDayoffGuide(v ?? "")}>
+                  <SelectTrigger>
+                    <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                      {quickAddDayoffGuide && guides.length > 0
+                        ? (() => { const g = guides.find((x) => x.id === quickAddDayoffGuide); return g ? g.name : null; })()
+                        : <span className="text-muted-foreground">{guides.length > 0 ? "Select guide..." : "Loading..."}</span>}
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {guides.map((g) => (
+                      <SelectItem key={g.id} value={g.id}>
+                        <span className="flex items-center gap-2">
+                          <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: g.calendar_color }} />
+                          {g.name}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <Label>Tour Type *</Label>
+                  <Select value={tourTypes.length > 0 ? (quickAddForm.tour_type_id || undefined) : undefined} onValueChange={(v) => setQuickAddForm((p) => ({ ...p, tour_type_id: v ?? "" }))}>
+                    <SelectTrigger>
+                      <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                        {quickAddForm.tour_type_id && tourTypes.length > 0
+                          ? (() => { const t = tourTypes.find((x) => x.id === quickAddForm.tour_type_id); return t ? `${t.code} - ${t.name}` : null; })()
+                          : <span className="text-muted-foreground">{tourTypes.length > 0 ? "Select..." : "Loading..."}</span>}
+                      </span>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {tourTypes.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>{t.code} - {t.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {quickAddType === "booking" && (
+                  <div className="space-y-1.5">
+                    <Label>Representative Name</Label>
+                    <Input value={quickAddForm.representative_name} onChange={(e) => setQuickAddForm((p) => ({ ...p, representative_name: e.target.value }))} placeholder="Optional (defaults to TBD)" />
+                  </div>
+                )}
+              </>
             )}
           </div>
           <DialogFooter>
             <button onClick={() => setQuickAddOpen(false)} className="rounded-md border border-[#e5e7eb] px-4 py-2 text-sm hover:bg-[#f3f4f6]">Cancel</button>
             <button onClick={handleQuickAdd} disabled={quickAddSaving} className="rounded-md bg-[#74a2b4] px-4 py-2 text-sm font-medium text-white hover:bg-[#628d9e] disabled:opacity-50">
-              {quickAddSaving ? "Creating..." : "Create & Open"}
+              {quickAddSaving ? "Saving..." : quickAddType === "dayoff" ? "Save Day Off" : "Create & Open"}
             </button>
           </DialogFooter>
         </DialogContent>

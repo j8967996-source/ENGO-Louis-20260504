@@ -2,9 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { BookingHeader } from "@/components/booking/booking-header";
 import { OrdersTab } from "@/components/booking/orders-tab";
@@ -42,6 +51,8 @@ export default function BookingDetailPage() {
 
   const [booking, setBooking] = useState<BookingData | null>(null);
   const [loading, setLoading] = useState(!isNew);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!isNew) fetchBooking();
@@ -62,6 +73,18 @@ export default function BookingDetailPage() {
       setBooking(data as unknown as BookingData);
     }
     setLoading(false);
+  }
+
+  async function handleDelete() {
+    setDeleting(true);
+    const { error } = await supabase.from("bookings").delete().eq("id", id);
+    if (error) {
+      toast.error(error.message);
+      setDeleting(false);
+    } else {
+      toast.success("Booking deleted");
+      router.replace("/bookings");
+    }
   }
 
   if (loading) {
@@ -86,7 +109,34 @@ export default function BookingDetailPage() {
             </Badge>
           )}
         </div>
+        {!isNew && booking && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-red-400 hover:text-red-600 hover:bg-red-50"
+            onClick={() => setDeleteOpen(true)}
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        )}
       </div>
+
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Delete {booking?.booking_number}?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">This action cannot be undone.</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
+              {deleting ? "Deleting..." : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Header (editable fields) */}
       <BookingHeader

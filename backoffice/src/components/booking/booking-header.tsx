@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -10,7 +11,6 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import type { BookingData } from "@/app/(app)/bookings/[id]/page";
@@ -102,15 +102,21 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
     let bookingId = booking?.id;
 
     if (isNew) {
-      // Generate booking number: BK-yyMMdd-XXX using tour start date
+      // Generate booking number: BK-yyMMdd-XXX or BK-yyMMdd-TOURCODE if custom
       const [yy, mm, dd] = form.start_date.split("-");
       const prefix = `BK-${yy.slice(2)}${mm}${dd}`;
-      const { count } = await supabase
-        .from("bookings")
-        .select("id", { count: "exact", head: true })
-        .like("booking_number", `${prefix}%`);
-      const seq = String((count || 0) + 1).padStart(3, "0");
-      const booking_number = `${prefix}-${seq}`;
+      let booking_number: string;
+      if (form.is_custom) {
+        const tourCode = tourTypes.find((t) => t.id === form.tour_type_id)?.code || "CUSTOM";
+        booking_number = `${prefix}-${tourCode}`;
+      } else {
+        const { count } = await supabase
+          .from("bookings")
+          .select("id", { count: "exact", head: true })
+          .like("booking_number", `${prefix}%`);
+        const seq = String((count || 0) + 1).padStart(3, "0");
+        booking_number = `${prefix}-${seq}`;
+      }
 
       const { data, error } = await supabase
         .from("bookings")
@@ -132,6 +138,13 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
         toast.error(error.message);
         setSaving(false);
         return;
+      }
+      // Update booking_number separately if is_custom
+      if (form.is_custom) {
+        const [yy, mm, dd] = form.start_date.split("-");
+        const tourCode = tourTypes.find((t) => t.id === form.tour_type_id)?.code || "CUSTOM";
+        const newBookingNumber = `BK-${yy.slice(2)}${mm}${dd}-${tourCode}`;
+        await supabase.from("bookings").update({ booking_number: newBookingNumber } as any).eq("id", bookingId);
       }
     }
 
@@ -164,112 +177,154 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
 
   return (
     <div className="rounded-xl border border-[#e5e7eb] bg-white p-5 shadow-sm shadow-black/[0.03]">
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-[#6b7280]">Start Date *</Label>
-          <Input type="date" value={form.start_date} onChange={(e) => setField("start_date", e.target.value)} />
+      <div className="space-y-4">
+        {/* Row 1: Dates + Tour Type + Rep + Contact */}
+        <div className="grid gap-3" style={{ gridTemplateColumns: "176px 176px 210px 1fr 1fr" }}>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-[#6b7280]">Start Date *</Label>
+            <DatePicker value={form.start_date} onChange={(v) => setField("start_date", v)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-[#6b7280]">End Date *</Label>
+            <DatePicker value={form.end_date} onChange={(v) => setField("end_date", v)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-[#6b7280]">Tour Type *</Label>
+            <Select
+              value={optionsLoaded ? form.tour_type_id : undefined}
+              onValueChange={(v) => setField("tour_type_id", v ?? "")}
+            >
+              <SelectTrigger>
+                <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                  {form.tour_type_id && optionsLoaded
+                    ? (() => { const t = tourTypes.find((x) => x.id === form.tour_type_id); return t ? `${t.code} - ${t.name}` : null; })()
+                    : <span className="text-muted-foreground">{optionsLoaded ? "Select..." : "Loading..."}</span>}
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                {tourTypes.map((t) => (
+                  <SelectItem key={t.id} value={t.id}>{t.code} - {t.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-[#6b7280]">Representative Name *</Label>
+            <Input value={form.representative_name} onChange={(e) => setField("representative_name", e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-[#6b7280]">Contact Info</Label>
+            <Input value={form.representative_contact} onChange={(e) => setField("representative_contact", e.target.value)} />
+          </div>
         </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-[#6b7280]">End Date *</Label>
-          <Input type="date" value={form.end_date} onChange={(e) => setField("end_date", e.target.value)} />
-        </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-[#6b7280]">Tour Type *</Label>
-          <Select
-            value={optionsLoaded ? form.tour_type_id : undefined}
-            onValueChange={(v) => setField("tour_type_id", v ?? "")}
-          >
-            <SelectTrigger><SelectValue placeholder={optionsLoaded ? "Select..." : "Loading..."} /></SelectTrigger>
-            <SelectContent>
-              {tourTypes.map((t) => (
-                <SelectItem key={t.id} value={t.id}>{t.code} - {t.name}</SelectItem>
+
+        {/* Row 2: Group | Guides | Helpers */}
+        <div className="grid grid-cols-3 gap-3">
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-[#6b7280]">Group (Merged)</Label>
+            <Select
+              value={optionsLoaded ? (form.group_id || "__none__") : undefined}
+              onValueChange={(v) => setField("group_id", v === "__none__" ? "" : (v ?? ""))}
+            >
+              <SelectTrigger>
+                <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                  {optionsLoaded
+                    ? form.group_id
+                      ? (groups.find((g) => g.id === form.group_id)?.group_number ?? <span className="text-muted-foreground">Select...</span>)
+                      : "None (standalone)"
+                    : <span className="text-muted-foreground">Loading...</span>}
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">None (standalone)</SelectItem>
+                {groups.map((g) => (
+                  <SelectItem key={g.id} value={g.id}>{g.group_number}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-[#6b7280]">Guides</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {guideOptions.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedGuides((prev) =>
+                      prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]
+                    )
+                  }
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    selectedGuides.includes(g.id)
+                      ? "border-[#74a2b4] bg-[#74a2b4]/10 text-[#74a2b4]"
+                      : "border-[#e5e7eb] text-[#6b7280] hover:border-[#74a2b4]/50"
+                  }`}
+                >
+                  <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ backgroundColor: g.calendar_color }} />
+                  {g.name}
+                </button>
               ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-[#6b7280]">Representative Name *</Label>
-          <Input value={form.representative_name} onChange={(e) => setField("representative_name", e.target.value)} />
-        </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-[#6b7280]">Contact Info</Label>
-          <Input value={form.representative_contact} onChange={(e) => setField("representative_contact", e.target.value)} />
-        </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-[#6b7280]">Group (Merged)</Label>
-          <Select
-            value={optionsLoaded ? (form.group_id || "__none__") : undefined}
-            onValueChange={(v) => setField("group_id", v === "__none__" ? "" : (v ?? ""))}
-          >
-            <SelectTrigger><SelectValue placeholder={optionsLoaded ? "None (standalone)" : "Loading..."} /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__">None (standalone)</SelectItem>
-              {groups.map((g) => (
-                <SelectItem key={g.id} value={g.id}>{g.group_number}</SelectItem>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-[#6b7280]">Helpers</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {helperOptions.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedHelpers((prev) =>
+                      prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]
+                    )
+                  }
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    selectedHelpers.includes(g.id)
+                      ? "border-[#74a2b4] bg-[#74a2b4]/10 text-[#74a2b4]"
+                      : "border-[#e5e7eb] text-[#6b7280] hover:border-[#74a2b4]/50"
+                  }`}
+                >
+                  {g.name}
+                </button>
               ))}
-            </SelectContent>
-          </Select>
+            </div>
+          </div>
         </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-[#6b7280]">Custom Group</Label>
-          <label className="flex items-center gap-2 cursor-pointer">
+
+        {/* Row 3: Custom Group toggle */}
+        <label className={`flex w-full cursor-pointer items-center justify-between rounded-lg border-2 px-4 py-3 transition-colors ${
+          form.is_custom
+            ? "border-[#74a2b4] bg-[#74a2b4]/8"
+            : "border-dashed border-[#d1d5db] hover:border-[#74a2b4]/60 hover:bg-[#f9fafb]"
+        }`}>
+          <div className="flex items-center gap-3">
             <input
               type="checkbox"
               checked={form.is_custom}
               onChange={(e) => setForm((prev) => ({ ...prev, is_custom: e.target.checked }))}
-              className="h-4 w-4 rounded border-[#d1d5db] text-[#74a2b4] focus:ring-[#74a2b4]"
+              className="h-4 w-4 rounded border-[#d1d5db] accent-[#74a2b4]"
             />
-            <span className="text-sm text-[#6b7280]">Mark as custom / private group</span>
-          </label>
-        </div>
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-[#6b7280]">Guides</Label>
-          <div className="flex flex-wrap gap-1.5">
-            {guideOptions.map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                onClick={() =>
-                  setSelectedGuides((prev) =>
-                    prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]
-                  )
-                }
-                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  selectedGuides.includes(g.id)
-                    ? "border-[#74a2b4] bg-[#74a2b4]/10 text-[#74a2b4]"
-                    : "border-[#e5e7eb] text-[#6b7280] hover:border-[#74a2b4]/50"
-                }`}
-              >
-                <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ backgroundColor: g.calendar_color }} />
-                {g.name}
-              </button>
-            ))}
+            <div>
+              <p className={`text-sm font-semibold ${form.is_custom ? "text-[#74a2b4]" : "text-[#374151]"}`}>
+                Custom / Private Group
+              </p>
+              <p className="text-xs text-[#9ca3af]">Booking # will use the tour type code instead of sequential number</p>
+            </div>
           </div>
-        </div>
+          {form.is_custom && form.start_date && form.tour_type_id && (() => {
+            const [yy, mm, dd] = form.start_date.split("-");
+            const code = tourTypes.find((t) => t.id === form.tour_type_id)?.code || "TOURCODE";
+            return (
+              <span className="rounded-md bg-[#74a2b4]/15 px-3 py-1 text-sm font-mono font-medium text-[#74a2b4]">
+                BK-{yy.slice(2)}{mm}{dd}-{code}
+              </span>
+            );
+          })()}
+        </label>
+
+        {/* Row 4: Notes */}
         <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-[#6b7280]">Helpers</Label>
-          <div className="flex flex-wrap gap-1.5">
-            {helperOptions.map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                onClick={() =>
-                  setSelectedHelpers((prev) =>
-                    prev.includes(g.id) ? prev.filter((x) => x !== g.id) : [...prev, g.id]
-                  )
-                }
-                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  selectedHelpers.includes(g.id)
-                    ? "border-[#74a2b4] bg-[#74a2b4]/10 text-[#74a2b4]"
-                    : "border-[#e5e7eb] text-[#6b7280] hover:border-[#74a2b4]/50"
-                }`}
-              >
-                {g.name}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="space-y-1.5 lg:col-span-3">
           <Label className="text-xs font-medium text-[#6b7280]">Special Notes</Label>
           <Textarea value={form.special_notes} onChange={(e) => setField("special_notes", e.target.value)} rows={2} />
         </div>

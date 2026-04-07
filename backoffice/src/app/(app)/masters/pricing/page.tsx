@@ -156,7 +156,13 @@ export default function PricingPage() {
       <div className="flex gap-4">
         <Select value={filterTourType} onValueChange={(v) => setFilterTourType(v ?? "all")}>
           <SelectTrigger className="w-[200px]">
-            <SelectValue placeholder="All Tour Types" />
+            <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+              {filterTourType === "all"
+                ? "All Tour Types"
+                : tourTypes.length > 0
+                  ? (() => { const t = tourTypes.find((x) => x.id === filterTourType); return t ? `${t.code} - ${t.name}` : <span className="text-muted-foreground">Select...</span>; })()
+                  : <span className="text-muted-foreground">Loading...</span>}
+            </span>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Tour Types</SelectItem>
@@ -169,7 +175,13 @@ export default function PricingPage() {
         </Select>
         <Select value={filterService} onValueChange={(v) => setFilterService(v ?? "all")}>
           <SelectTrigger className="w-[200px]">
-            <SelectValue placeholder="All Services" />
+            <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+              {filterService === "all"
+                ? "All Services"
+                : serviceItems.length > 0
+                  ? (() => { const s = serviceItems.find((x) => x.id === filterService); return s ? `${s.code} - ${s.name}` : <span className="text-muted-foreground">Select...</span>; })()
+                  : <span className="text-muted-foreground">Loading...</span>}
+            </span>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Services</SelectItem>
@@ -264,7 +276,11 @@ export default function PricingPage() {
                     }
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="Select..." />
+                      <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                        {editing.tour_type_id && tourTypes.length > 0
+                          ? (() => { const t = tourTypes.find((x) => x.id === editing.tour_type_id); return t ? `${t.code} - ${t.name}` : null; })()
+                          : <span className="text-muted-foreground">{tourTypes.length > 0 ? "Select..." : "Loading..."}</span>}
+                      </span>
                     </SelectTrigger>
                     <SelectContent>
                       {tourTypes.map((t) => (
@@ -284,7 +300,11 @@ export default function PricingPage() {
                     }
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="Select..." />
+                      <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                        {editing.service_item_id && serviceItems.length > 0
+                          ? (() => { const s = serviceItems.find((x) => x.id === editing.service_item_id); return s ? `${s.code} - ${s.name}` : null; })()
+                          : <span className="text-muted-foreground">{serviceItems.length > 0 ? "Select..." : "Loading..."}</span>}
+                      </span>
                     </SelectTrigger>
                     <SelectContent>
                       {serviceItems.map((s) => (

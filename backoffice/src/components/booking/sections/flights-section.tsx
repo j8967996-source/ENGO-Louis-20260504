@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { Trash2, Pencil } from "lucide-react";
+import { DatePicker } from "@/components/ui/date-picker";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,6 +16,7 @@ import {
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
 interface Flight {
@@ -26,6 +29,14 @@ interface Flight {
   notes: string | null;
 }
 
+interface FlightForm {
+  date: string;
+  time: string;
+  from: string;
+  to: string;
+  notes: string;
+}
+
 interface FlightsSectionProps {
   bookingId: string;
   startDate?: string;
@@ -34,25 +45,52 @@ interface FlightsSectionProps {
   groupEndDate?: string;
 }
 
+const AIRPORTS = ["ENL", "CRK", "CEB", "PPS", "USU"];
+
+const emptyForm = (): FlightForm => ({ date: "", time: "", from: "", to: "", notes: "" });
+
 export function FlightsSection({ bookingId, startDate, endDate, groupStartDate, groupEndDate }: FlightsSectionProps) {
   const supabase = createClient();
   const [flights, setFlights] = useState<Flight[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editing, setEditing] = useState<Partial<Flight> | null>(null);
+  const [editingFlight, setEditingFlight] = useState<Flight | null>(null); // for single edit
+  const [pickup, setPickup] = useState<FlightForm>(emptyForm());
+  const [dropoff, setDropoff] = useState<FlightForm>(emptyForm());
   const [saving, setSaving] = useState(false);
 
   const rangeStart = groupStartDate || startDate;
   const rangeEnd = groupEndDate || endDate;
 
-  const fetch = useCallback(async () => {
+  const fetchFlights = useCallback(async () => {
     const { data } = await supabase.from("flights").select("*").eq("booking_id", bookingId).order("flight_date");
     setFlights((data as Flight[]) || []);
   }, [bookingId]);
 
-  useEffect(() => { fetch(); }, [fetch]);
+  useEffect(() => { fetchFlights(); }, [fetchFlights]);
 
   function openNew() {
-    setEditing({ type: "pickup" });
+    setEditingFlight(null);
+    setPickup(emptyForm());
+    setDropoff(emptyForm());
+    setDialogOpen(true);
+  }
+
+  function openEdit(f: Flight) {
+    setEditingFlight(f);
+    const form: FlightForm = {
+      date: f.flight_date,
+      time: f.flight_time ? f.flight_time.slice(0, 5) : "",
+      from: f.departure_airport,
+      to: f.arrival_airport,
+      notes: f.notes || "",
+    };
+    if (f.type === "pickup") {
+      setPickup(form);
+      setDropoff(emptyForm());
+    } else {
+      setDropoff(form);
+      setPickup(emptyForm());
+    }
     setDialogOpen(true);
   }
 
@@ -61,27 +99,101 @@ export function FlightsSection({ bookingId, startDate, endDate, groupStartDate, 
     return flightDate < rangeStart || flightDate > rangeEnd;
   }
 
+  function formToPayload(form: FlightForm, type: string) {
+    return {
+      booking_id: bookingId,
+      type,
+      flight_date: form.date,
+      flight_time: form.time || null,
+      departure_airport: form.from,
+      arrival_airport: form.to,
+      notes: form.notes || null,
+    };
+  }
+
   async function handleSave() {
-    if (!editing?.flight_date || !editing?.departure_airport || !editing?.arrival_airport) {
-      toast.error("Please fill required fields"); return;
+    const hasPickup = pickup.date && pickup.from && pickup.to;
+    const hasDropoff = dropoff.date && dropoff.from && dropoff.to;
+
+    if (!hasPickup && !hasDropoff) {
+      toast.error("Fill in at least one flight"); return;
     }
+
     setSaving(true);
-    const { id, ...payload } = editing as any;
-    let error;
-    if (id) {
-      ({ error } = await supabase.from("flights").update(payload).eq("id", id));
+
+    if (editingFlight) {
+      // Single edit mode
+      const form = editingFlight.type === "pickup" ? pickup : dropoff;
+      if (!form.date || !form.from || !form.to) {
+        toast.error("Please fill required fields"); setSaving(false); return;
+      }
+      const { error } = await supabase.from("flights")
+        .update(formToPayload(form, editingFlight.type))
+        .eq("id", editingFlight.id);
+      if (error) { toast.error(error.message); setSaving(false); return; }
     } else {
-      ({ error } = await supabase.from("flights").insert({ ...payload, booking_id: bookingId }));
+      // New mode — insert whichever has data
+      const inserts = [];
+      if (hasPickup) inserts.push(formToPayload(pickup, "pickup"));
+      if (hasDropoff) inserts.push(formToPayload(dropoff, "dropoff"));
+      const { error } = await supabase.from("flights").insert(inserts);
+      if (error) { toast.error(error.message); setSaving(false); return; }
     }
-    if (error) toast.error(error.message);
-    else { toast.success("Saved"); setDialogOpen(false); fetch(); }
+
+    toast.success("Saved");
+    setDialogOpen(false);
+    fetchFlights();
     setSaving(false);
   }
 
   async function handleDelete(id: string) {
     if (!confirm("Delete this flight?")) return;
     await supabase.from("flights").delete().eq("id", id);
-    fetch();
+    fetchFlights();
+  }
+
+  const isEditMode = !!editingFlight;
+
+  function FlightFormFields({ form, setForm, label }: { form: FlightForm; setForm: (f: FlightForm) => void; label: string }) {
+    return (
+      <div className="space-y-3 rounded-lg border p-3">
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <Label className="text-xs">Date</Label>
+            <DatePicker value={form.date} onChange={(v) => setForm({ ...form, date: v })} />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Time (HH:MM)</Label>
+            <Input placeholder="e.g. 08:40" value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <Label className="text-xs">From *</Label>
+            <Select value={form.from || undefined} onValueChange={(v) => setForm({ ...form, from: v })}>
+              <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+              <SelectContent>
+                {AIRPORTS.map((code) => <SelectItem key={code} value={code}>{code}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">To *</Label>
+            <Select value={form.to || undefined} onValueChange={(v) => setForm({ ...form, to: v })}>
+              <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+              <SelectContent>
+                {AIRPORTS.map((code) => <SelectItem key={code} value={code}>{code}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Notes</Label>
+          <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -95,13 +207,13 @@ export function FlightsSection({ bookingId, startDate, endDate, groupStartDate, 
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Type</TableHead>
-            <TableHead>Date</TableHead>
-            <TableHead>Time</TableHead>
-            <TableHead>From</TableHead>
-            <TableHead>To</TableHead>
+            <TableHead className="w-[100px]">Type</TableHead>
+            <TableHead className="w-[130px]">Date</TableHead>
+            <TableHead className="w-[80px]">Time</TableHead>
+            <TableHead className="w-[80px]">From</TableHead>
+            <TableHead className="w-[80px]">To</TableHead>
             <TableHead>Notes</TableHead>
-            <TableHead className="w-[100px]" />
+            <TableHead className="w-[72px]" />
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -117,23 +229,25 @@ export function FlightsSection({ bookingId, startDate, endDate, groupStartDate, 
                   </Badge>
                 </TableCell>
                 <TableCell>
-                  <span className={outside ? "font-bold text-amber-600" : ""}>
-                    {f.flight_date}
-                  </span>
+                  <span className={outside ? "font-bold text-amber-600" : ""}>{f.flight_date}</span>
                   {outside && (
                     <span className="ml-1.5 inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
                       ⚠ Outside group dates
                     </span>
                   )}
                 </TableCell>
-                <TableCell>{f.flight_time || "-"}</TableCell>
+                <TableCell>{f.flight_time ? f.flight_time.slice(0, 5) : "-"}</TableCell>
                 <TableCell>{f.departure_airport}</TableCell>
                 <TableCell>{f.arrival_airport}</TableCell>
-                <TableCell className="max-w-[150px] truncate">{f.notes || "-"}</TableCell>
+                <TableCell className="text-sm text-[#6b7280]">{f.notes || "-"}</TableCell>
                 <TableCell>
-                  <div className="flex gap-2">
-                    <button onClick={() => { setEditing({ ...f }); setDialogOpen(true); }} className="text-xs text-[#74a2b4] hover:underline">Edit</button>
-                    <button onClick={() => handleDelete(f.id)} className="text-xs text-red-500 hover:underline">Del</button>
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="sm" onClick={() => openEdit(f)}>
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-600 hover:bg-red-50" onClick={() => handleDelete(f.id)}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
                 </TableCell>
               </TableRow>
@@ -143,46 +257,22 @@ export function FlightsSection({ bookingId, startDate, endDate, groupStartDate, 
       </Table>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>{(editing as any)?.id ? "Edit Flight" : "New Flight"}</DialogTitle></DialogHeader>
-          {editing && (
-            <div className="space-y-3 py-2">
-              <div className="space-y-1.5">
-                <Label>Type</Label>
-                <Select value={editing.type || "pickup"} onValueChange={(v) => setEditing((p) => p && v ? { ...p, type: v } : p)}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="pickup">Pickup (Arrival)</SelectItem>
-                    <SelectItem value="dropoff">Dropoff (Departure)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label>Date *</Label>
-                  <Input type="date" value={editing.flight_date || ""} onChange={(e) => setEditing((p) => p ? { ...p, flight_date: e.target.value } : p)} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Time</Label>
-                  <Input type="time" value={editing.flight_time || ""} onChange={(e) => setEditing((p) => p ? { ...p, flight_time: e.target.value } : p)} />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label>Departure Airport *</Label>
-                  <Input value={editing.departure_airport || ""} onChange={(e) => setEditing((p) => p ? { ...p, departure_airport: e.target.value } : p)} placeholder="e.g. MNL" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Arrival Airport *</Label>
-                  <Input value={editing.arrival_airport || ""} onChange={(e) => setEditing((p) => p ? { ...p, arrival_airport: e.target.value } : p)} placeholder="e.g. USU" />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Notes</Label>
-                <Input value={editing.notes || ""} onChange={(e) => setEditing((p) => p ? { ...p, notes: e.target.value } : p)} />
-              </div>
-            </div>
-          )}
+        <DialogContent className="sm:!max-w-xl">
+          <DialogHeader>
+            <DialogTitle>
+              {isEditMode
+                ? `Edit ${editingFlight?.type === "pickup" ? "Pickup" : "Dropoff"}`
+                : "Add Flights"}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            {(!isEditMode || editingFlight?.type === "pickup") && (
+              <FlightFormFields form={pickup} setForm={setPickup} label="✈ Pickup (Arrival)" />
+            )}
+            {(!isEditMode || editingFlight?.type === "dropoff") && (
+              <FlightFormFields form={dropoff} setForm={setDropoff} label="✈ Dropoff (Departure)" />
+            )}
+          </div>
           <DialogFooter>
             <button onClick={() => setDialogOpen(false)} className="rounded-md border border-[#e5e7eb] px-4 py-2 text-sm hover:bg-[#f3f4f6]">Cancel</button>
             <button onClick={handleSave} disabled={saving} className="rounded-md bg-[#74a2b4] px-4 py-2 text-sm font-medium text-white hover:bg-[#628d9e] disabled:opacity-50">
