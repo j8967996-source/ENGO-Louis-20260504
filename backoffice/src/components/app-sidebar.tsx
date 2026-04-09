@@ -20,6 +20,7 @@ const masterItems = [
 ];
 
 const aiItems = [
+  { title: "Chat Management", href: "/chat-management", icon: "💬" },
   { title: "AI Models", href: "/masters/ai-models", icon: "🤖" },
   { title: "Knowledge Base", href: "/masters/knowledge-base", icon: "📚" },
 ];
