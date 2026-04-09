@@ -66,6 +66,14 @@ export default function KnowledgeBasePage() {
   const [promptDraft, setPromptDraft] = useState("");
   const [savingPrompt, setSavingPrompt] = useState(false);
 
+  // --- Bot Keywords ---
+  const [aiConfigId, setAiConfigId] = useState<string | null>(null);
+  const [humanKwDraft, setHumanKwDraft] = useState("");
+  const [aiResumeKwDraft, setAiResumeKwDraft] = useState("");
+  const [humanKwOriginal, setHumanKwOriginal] = useState("");
+  const [aiResumeKwOriginal, setAiResumeKwOriginal] = useState("");
+  const [savingKeywords, setSavingKeywords] = useState(false);
+
   // --- Articles ---
   const [articles, setArticles] = useState<KBArticle[]>([]);
   const [loading, setLoading] = useState(true);
@@ -79,13 +87,23 @@ export default function KnowledgeBasePage() {
 
   const fetchData = useCallback(async () => {
     setLoading(true);
-    const [settingsRes, articlesRes] = await Promise.all([
+    const [settingsRes, articlesRes, aiConfigRes] = await Promise.all([
       supabase.from("kb_settings").select("*").limit(1).single(),
       supabase.from("kb_articles").select("*").order("sort_order", { ascending: true }),
+      supabase.from("ai_config").select("id, human_keywords, ai_resume_keywords").limit(1).single(),
     ]);
     if (settingsRes.data) {
       setSettings(settingsRes.data as KBSettings);
       setPromptDraft((settingsRes.data as KBSettings).system_prompt);
+    }
+    if (aiConfigRes.data) {
+      setAiConfigId(aiConfigRes.data.id);
+      const hk = (aiConfigRes.data.human_keywords || []).join(", ");
+      const ak = (aiConfigRes.data.ai_resume_keywords || []).join(", ");
+      setHumanKwDraft(hk);
+      setHumanKwOriginal(hk);
+      setAiResumeKwDraft(ak);
+      setAiResumeKwOriginal(ak);
     }
     setArticles((articlesRes.data as KBArticle[]) || []);
     setLoading(false);
@@ -114,6 +132,34 @@ export default function KnowledgeBasePage() {
   }
 
   const promptChanged = settings ? promptDraft !== settings.system_prompt : false;
+  const keywordsChanged = humanKwDraft !== humanKwOriginal || aiResumeKwDraft !== aiResumeKwOriginal;
+
+  async function handleSaveKeywords() {
+    if (!aiConfigId) return;
+    setSavingKeywords(true);
+    const humanKeywords = humanKwDraft.split(",").map((k) => k.trim()).filter(Boolean);
+    const aiResumeKeywords = aiResumeKwDraft.split(",").map((k) => k.trim()).filter(Boolean);
+    const { error } = await supabase
+      .from("ai_config")
+      .update({
+        human_keywords: humanKeywords,
+        ai_resume_keywords: aiResumeKeywords,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", aiConfigId);
+    if (error) {
+      toast.error(error.message);
+    } else {
+      toast.success("Keywords saved");
+      const hk = humanKeywords.join(", ");
+      const ak = aiResumeKeywords.join(", ");
+      setHumanKwOriginal(hk);
+      setAiResumeKwOriginal(ak);
+      setHumanKwDraft(hk);
+      setAiResumeKwDraft(ak);
+    }
+    setSavingKeywords(false);
+  }
 
   // --- Article handlers ---
   function openNewArticle() {
@@ -229,6 +275,48 @@ export default function KnowledgeBasePage() {
           placeholder="Loading..."
         />
         {promptChanged && (
+          <p className="mt-2 text-xs text-amber-600">Unsaved changes</p>
+        )}
+      </div>
+
+      {/* ===== Bot Keywords Section ===== */}
+      <div className="rounded-xl border border-[#e5e7eb] bg-white p-5 shadow-sm shadow-black/[0.03]">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-[#111827]">Bot Keywords</h2>
+            <p className="text-xs text-[#6b7280]">設定觸發「轉真人客服」和「切回 AI」的關鍵字，用逗號分隔。</p>
+          </div>
+          <Button
+            onClick={handleSaveKeywords}
+            disabled={savingKeywords || !keywordsChanged}
+            size="sm"
+            className="gap-1.5"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingKeywords ? "Saving..." : "Save"}
+          </Button>
+        </div>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label>轉真人客服關鍵字 <span className="text-xs font-normal text-[#9ca3af]">（客人訊息包含任一關鍵字即觸發）</span></Label>
+            <Textarea
+              value={humanKwDraft}
+              onChange={(e) => setHumanKwDraft(e.target.value)}
+              className="min-h-[60px] font-mono text-sm"
+              placeholder="真人客服, 轉接客服, 找客服, 人呢, 我要預約, 我要報價"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>切回 AI 關鍵字 <span className="text-xs font-normal text-[#9ca3af]">（客服人員說了這些就切回 AI 模式）</span></Label>
+            <Textarea
+              value={aiResumeKwDraft}
+              onChange={(e) => setAiResumeKwDraft(e.target.value)}
+              className="min-h-[60px] font-mono text-sm"
+              placeholder="小編下班, 小編告退, 交給AI"
+            />
+          </div>
+        </div>
+        {keywordsChanged && (
           <p className="mt-2 text-xs text-amber-600">Unsaved changes</p>
         )}
       </div>

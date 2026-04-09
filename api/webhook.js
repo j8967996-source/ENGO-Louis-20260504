@@ -45,11 +45,38 @@ async function getLineConfig() {
   return cachedLineConfig;
 }
 
-// 觸發轉真人的關鍵字
-const HUMAN_KEYWORDS = ["我要真人客服", "真人客服"];
+// ============================================
+// 關鍵字設定：從 DB ai_config 讀取（帶快取）
+// ============================================
 
-// 真人客服切回 AI 的指令（由客服人員輸入）
-const AI_RESUME_KEYWORD = "/ai";
+// 預設值（DB 還沒跑 migration 時的 fallback）
+const DEFAULT_HUMAN_KEYWORDS = ["真人客服", "轉接客服", "轉客服", "找客服", "我要客服", "人工客服", "找真人", "轉真人", "我要真人", "人呢", "有人嗎", "有人在嗎", "我要預約", "我要報價"];
+const DEFAULT_AI_RESUME_KEYWORDS = ["小編下班", "小編告退", "交給AI", "交給ai", "/ai"];
+
+let cachedKeywords = null;
+let keywordsTime = 0;
+const KEYWORDS_CACHE_TTL = 60 * 1000; // 1 minute
+
+async function getKeywords() {
+  const now = Date.now();
+  if (cachedKeywords && now - keywordsTime < KEYWORDS_CACHE_TTL) {
+    return cachedKeywords;
+  }
+
+  const { data } = await supabase
+    .from("ai_config")
+    .select("human_keywords, ai_resume_keywords")
+    .limit(1)
+    .single();
+
+  cachedKeywords = {
+    humanKeywords: (data?.human_keywords && data.human_keywords.length > 0) ? data.human_keywords : DEFAULT_HUMAN_KEYWORDS,
+    aiResumeKeywords: (data?.ai_resume_keywords && data.ai_resume_keywords.length > 0) ? data.ai_resume_keywords : DEFAULT_AI_RESUME_KEYWORDS,
+  };
+  keywordsTime = now;
+
+  return cachedKeywords;
+}
 
 /**
  * 處理單一 LINE event
@@ -64,11 +91,15 @@ async function handleEvent(event, client) {
 
   console.log(`[${userId}] 收到: ${userMessage}`);
 
-  const { status, tokensUsed } = await getUserStatus(userId);
+  const [{ status, tokensUsed }, { humanKeywords, aiResumeKeywords }] = await Promise.all([
+    getUserStatus(userId),
+    getKeywords(),
+  ]);
 
   // --- 真人客服模式 ---
   if (status === "human") {
-    if (userMessage === AI_RESUME_KEYWORD) {
+    // 客服人員說了切回 AI 的關鍵字
+    if (aiResumeKeywords.some((kw) => userMessage.includes(kw))) {
       await switchToAI(userId);
       return client.replyMessage({
         replyToken: event.replyToken,
@@ -89,7 +120,7 @@ async function handleEvent(event, client) {
   // --- AI 模式 ---
 
   // 檢查是否要轉真人客服
-  if (HUMAN_KEYWORDS.some((kw) => userMessage.includes(kw))) {
+  if (humanKeywords.some((kw) => userMessage.includes(kw))) {
     await switchToHuman(userId);
     await saveMessage(userId, "user", userMessage);
     return client.replyMessage({
