@@ -19,6 +19,11 @@ const masterItems = [
   { title: "Users", href: "/masters/users" },
 ];
 
+const aiItems = [
+  { title: "AI Models", href: "/masters/ai-models", icon: "🤖" },
+  { title: "Knowledge Base", href: "/masters/knowledge-base", icon: "📚" },
+];
+
 interface Notification {
   id: string;
   type: string;
@@ -190,7 +195,7 @@ export function AppSidebar({ username }: { username: string }) {
         </div>
 
         {/* Masters */}
-        <div>
+        <div className="mb-6">
           <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-white/70">
             Masters
           </p>
@@ -205,6 +210,30 @@ export function AppSidebar({ username }: { username: string }) {
                       : "text-white/70 hover:bg-white/15 hover:text-white"
                   }`}
                 >
+                  {item.title}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        {/* AI & Knowledge Base */}
+        <div>
+          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-white/70">
+            AI Chatbot
+          </p>
+          <ul className="space-y-1">
+            {aiItems.map((item) => (
+              <li key={item.href}>
+                <a
+                  href={item.href}
+                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
+                    isActive(item.href)
+                      ? "bg-white/25 text-white font-semibold"
+                      : "text-white/70 hover:bg-white/15 hover:text-white"
+                  }`}
+                >
+                  <span className="text-base">{item.icon}</span>
                   {item.title}
                 </a>
               </li>

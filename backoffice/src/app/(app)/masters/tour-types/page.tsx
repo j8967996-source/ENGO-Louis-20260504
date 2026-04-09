@@ -77,6 +77,7 @@ export default function TourTypesPage() {
     sort_order: "0",
   });
   const dragItem = useRef<string | null>(null);
+  const dragOverItem = useRef<string | null>(null);
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
