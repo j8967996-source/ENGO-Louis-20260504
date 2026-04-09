@@ -142,7 +142,19 @@ async function handleEvent(event, client) {
 /**
  * Vercel Serverless Function handler
  */
-module.exports = async (req, res) => {
+/**
+ * 從 request 讀取 raw body（bodyParser 關掉後需要手動讀）
+ */
+function getRawBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+async function handler(req, res) {
   if (req.method === "GET") {
     return res
       .status(200)
@@ -153,16 +165,20 @@ module.exports = async (req, res) => {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
+  // 讀取 raw body（確保 signature 驗證用的是原始字串）
+  const rawBody = await getRawBody(req);
+
   // 從 DB 讀取 LINE config
   const config = await getLineConfig();
 
   const signature = req.headers["x-line-signature"];
-  const body = JSON.stringify(req.body);
 
-  if (!validateSignature(body, config.channelSecret, signature)) {
+  if (!validateSignature(rawBody, config.channelSecret, signature)) {
     console.error("Invalid signature");
     return res.status(401).json({ error: "Invalid signature" });
   }
+
+  const parsed = JSON.parse(rawBody);
 
   // 每次 request 建立 client（config 可能隨時更新）
   const client = new messagingApi.MessagingApiClient({
@@ -170,11 +186,19 @@ module.exports = async (req, res) => {
   });
 
   try {
-    const events = req.body.events || [];
+    const events = parsed.events || [];
     await Promise.all(events.map((event) => handleEvent(event, client)));
     return res.status(200).json({ success: true });
   } catch (err) {
     console.error("Webhook error:", err);
     return res.status(500).json({ error: "Internal server error" });
   }
+}
+
+// 關掉 Vercel 的自動 body parsing，用 raw body 確保 signature 驗證正確
+module.exports = handler;
+module.exports.config = {
+  api: {
+    bodyParser: false,
+  },
 };
