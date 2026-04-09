@@ -1,6 +1,7 @@
 const { messagingApi, validateSignature } = require("@line/bot-sdk");
 const { getAIReply } = require("../lib/ai-service");
 const {
+  supabase,
   getUserStatus,
   isOverLimit,
   switchToHuman,
@@ -8,14 +9,41 @@ const {
   saveMessage,
 } = require("../lib/supabase");
 
-const config = {
-  channelAccessToken: process.env.LINE_CHANNEL_ACCESS_TOKEN,
-  channelSecret: process.env.LINE_CHANNEL_SECRET,
-};
+// ============================================
+// LINE Config: 從 DB 讀取，帶快取
+// ============================================
+let cachedLineConfig = null;
+let lineConfigTime = 0;
+const LINE_CACHE_TTL = 60 * 1000; // 1 minute
 
-const client = new messagingApi.MessagingApiClient({
-  channelAccessToken: config.channelAccessToken,
-});
+async function getLineConfig() {
+  const now = Date.now();
+  if (cachedLineConfig && now - lineConfigTime < LINE_CACHE_TTL) {
+    return cachedLineConfig;
+  }
+
+  const { data } = await supabase
+    .from("ai_config")
+    .select("line_channel_access_token, line_channel_secret")
+    .limit(1)
+    .single();
+
+  if (data && data.line_channel_access_token && data.line_channel_secret) {
+    cachedLineConfig = {
+      channelAccessToken: data.line_channel_access_token,
+      channelSecret: data.line_channel_secret,
+    };
+  } else {
+    // Fallback to env vars
+    cachedLineConfig = {
+      channelAccessToken: process.env.LINE_CHANNEL_ACCESS_TOKEN || "",
+      channelSecret: process.env.LINE_CHANNEL_SECRET || "",
+    };
+  }
+
+  lineConfigTime = now;
+  return cachedLineConfig;
+}
 
 // 觸發轉真人的關鍵字
 const HUMAN_KEYWORDS = ["我要真人客服", "真人客服"];
@@ -26,7 +54,7 @@ const AI_RESUME_KEYWORD = "/ai";
 /**
  * 處理單一 LINE event
  */
-async function handleEvent(event) {
+async function handleEvent(event, client) {
   if (event.type !== "message" || event.message.type !== "text") {
     return null;
   }
@@ -125,6 +153,9 @@ module.exports = async (req, res) => {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
+  // 從 DB 讀取 LINE config
+  const config = await getLineConfig();
+
   const signature = req.headers["x-line-signature"];
   const body = JSON.stringify(req.body);
 
@@ -133,9 +164,14 @@ module.exports = async (req, res) => {
     return res.status(401).json({ error: "Invalid signature" });
   }
 
+  // 每次 request 建立 client（config 可能隨時更新）
+  const client = new messagingApi.MessagingApiClient({
+    channelAccessToken: config.channelAccessToken,
+  });
+
   try {
     const events = req.body.events || [];
-    await Promise.all(events.map(handleEvent));
+    await Promise.all(events.map((event) => handleEvent(event, client)));
     return res.status(200).json({ success: true });
   } catch (err) {
     console.error("Webhook error:", err);

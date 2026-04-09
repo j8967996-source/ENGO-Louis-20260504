@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Trash2, Pencil, Zap, FlaskConical } from "lucide-react";
+import { Trash2, Pencil, Zap, FlaskConical, Save } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,6 +48,8 @@ interface AIConfig {
   id: string;
   rotation_strategy: string;
   last_model_index: number;
+  line_channel_access_token: string;
+  line_channel_secret: string;
 }
 
 const PROVIDERS = [
@@ -75,6 +77,9 @@ export default function AIModelsPage() {
   const [deleteTarget, setDeleteTarget] = useState<AIModel | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
+  const [lineToken, setLineToken] = useState("");
+  const [lineSecret, setLineSecret] = useState("");
+  const [savingLine, setSavingLine] = useState(false);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -83,7 +88,12 @@ export default function AIModelsPage() {
       supabase.from("ai_config").select("*").limit(1).single(),
     ]);
     setModels((modelsRes.data as AIModel[]) || []);
-    if (configRes.data) setConfig(configRes.data as AIConfig);
+    if (configRes.data) {
+      const cfg = configRes.data as AIConfig;
+      setConfig(cfg);
+      setLineToken(cfg.line_channel_access_token || "");
+      setLineSecret(cfg.line_channel_secret || "");
+    }
     setLoading(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -187,6 +197,30 @@ export default function AIModelsPage() {
     }
   }
 
+  async function handleSaveLine() {
+    if (!config) return;
+    setSavingLine(true);
+    const { error } = await supabase
+      .from("ai_config")
+      .update({
+        line_channel_access_token: lineToken,
+        line_channel_secret: lineSecret,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", config.id);
+    if (error) {
+      toast.error(error.message);
+    } else {
+      setConfig({ ...config, line_channel_access_token: lineToken, line_channel_secret: lineSecret });
+      toast.success("LINE settings saved");
+    }
+    setSavingLine(false);
+  }
+
+  const lineChanged = config
+    ? lineToken !== (config.line_channel_access_token || "") || lineSecret !== (config.line_channel_secret || "")
+    : false;
+
   async function handleTestModel(model: AIModel) {
     setTesting(model.id);
     try {
@@ -280,6 +314,48 @@ export default function AIModelsPage() {
             </SelectContent>
           </Select>
         </div>
+      </div>
+
+      {/* LINE Bot Settings Card */}
+      <div className="rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-sm shadow-black/[0.03]">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-[#111827]">LINE Bot Settings</h2>
+            <p className="text-xs text-[#6b7280]">LINE Messaging API credentials（從 LINE Developers Console 取得）</p>
+          </div>
+          <Button
+            onClick={handleSaveLine}
+            disabled={savingLine || !lineChanged}
+            size="sm"
+            className="gap-1.5"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingLine ? "Saving..." : "Save"}
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 gap-3">
+          <div className="space-y-1">
+            <Label className="text-xs">Channel Access Token</Label>
+            <Input
+              type="password"
+              placeholder="Enter LINE Channel Access Token..."
+              value={lineToken}
+              onChange={(e) => setLineToken(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Channel Secret</Label>
+            <Input
+              type="password"
+              placeholder="Enter LINE Channel Secret..."
+              value={lineSecret}
+              onChange={(e) => setLineSecret(e.target.value)}
+            />
+          </div>
+        </div>
+        {lineChanged && (
+          <p className="mt-2 text-xs text-amber-600">Unsaved changes</p>
+        )}
       </div>
 
       {/* Models Table */}
