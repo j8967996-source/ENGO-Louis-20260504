@@ -277,7 +277,7 @@ export function FolioTab({ booking, onRefresh }: { booking: BookingData; onRefre
 
       {/* Add Modal */}
       <Dialog open={!!modalType} onOpenChange={(open) => { if (!open) setModalType(null); }}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
               {modalType === "payment" ? "Add Payment" : modalType === "revenue" ? "Add Revenue" : "Add Refund"}

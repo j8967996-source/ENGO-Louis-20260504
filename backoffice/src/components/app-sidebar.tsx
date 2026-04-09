@@ -5,9 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
 const transactionItems = [
-  { title: "Calendar", href: "/", icon: "📅" },
-  { title: "Bookings", href: "/bookings", icon: "👥" },
-  { title: "Groups", href: "/groups", icon: "🏔" },
+  { title: "Calendar", href: "/", icon: "🌊" },
+  { title: "Bookings", href: "/bookings", icon: "🐚" },
+  { title: "Groups", href: "/groups", icon: "🌴" },
 ];
 
 const masterItems = [
@@ -16,7 +16,6 @@ const masterItems = [
   { title: "Service Items", href: "/masters/service-items" },
   { title: "Pricing", href: "/masters/pricing" },
   { title: "Transaction Codes", href: "/masters/transaction-codes" },
-  { title: "Templates", href: "/masters/templates" },
   { title: "Users", href: "/masters/users" },
 ];
 
@@ -83,8 +82,16 @@ export function AppSidebar({ username }: { username: string }) {
       {/* Logo + Notification Bell */}
       <div className="flex h-[60px] items-center justify-between border-b border-white/20 px-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/25">
-            <span className="text-sm font-bold text-white">H</span>
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/25">
+            <svg viewBox="0 0 100 100" className="h-7 w-7" xmlns="http://www.w3.org/2000/svg" style={{ fill: "#ffffff" }}>
+              {/* Main large pad */}
+              <ellipse cx="50" cy="65" rx="26" ry="20" />
+              {/* 4 toe circles in arc */}
+              <circle cx="18" cy="45" r="10" />
+              <circle cx="37" cy="33" r="10" />
+              <circle cx="63" cy="33" r="10" />
+              <circle cx="82" cy="45" r="10" />
+            </svg>
           </div>
           <div>
             <h1 className="text-sm font-semibold text-white">El Nido Go</h1>
@@ -168,7 +175,7 @@ export function AppSidebar({ username }: { username: string }) {
               <li key={item.href}>
                 <a
                   href={item.href}
-                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-[13px] font-medium transition-colors ${
+                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
                     isActive(item.href)
                       ? "bg-white/25 text-white font-semibold"
                       : "text-white/70 hover:bg-white/15 hover:text-white"
@@ -192,7 +199,7 @@ export function AppSidebar({ username }: { username: string }) {
               <li key={item.href}>
                 <a
                   href={item.href}
-                  className={`block rounded-md px-3 py-2 text-[13px] font-medium transition-colors ${
+                  className={`block rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
                     isActive(item.href)
                       ? "bg-white/25 text-white font-semibold"
                       : "text-white/70 hover:bg-white/15 hover:text-white"

@@ -49,14 +49,14 @@ const CATEGORIES = [
 ];
 
 const SERVICE_COLORS = [
-  { label: "Gray", value: "#6B7280" },
-  { label: "Blue", value: "#3B82F6" },
-  { label: "Green", value: "#22C55E" },
-  { label: "Amber", value: "#F59E0B" },
-  { label: "Red", value: "#EF4444" },
-  { label: "Purple", value: "#A855F7" },
-  { label: "Teal", value: "#14B8A6" },
-  { label: "Rose", value: "#F43F5E" },
+  { label: "Mist",    value: "#a8c4cc" },
+  { label: "Sage",    value: "#a8c4a8" },
+  { label: "Blush",   value: "#e8b4b8" },
+  { label: "Butter",  value: "#e8d8a0" },
+  { label: "Lavender",value: "#c4b8e0" },
+  { label: "Peach",   value: "#f0c4a8" },
+  { label: "Sky",     value: "#a8d0e8" },
+  { label: "Mint",    value: "#a8d8c8" },
 ];
 
 function ServiceItemForm({
@@ -70,11 +70,7 @@ function ServiceItemForm({
 
   useEffect(() => {
     const supabase = createClient();
-    supabase
-      .from("transaction_codes")
-      .select("id, code, name")
-      .eq("active", true)
-      .order("code")
+    supabase.from("transaction_codes").select("id, code, name").eq("active", true).order("code")
       .then(({ data }) => setTxCodes(data || []));
   }, []);
 
@@ -83,19 +79,27 @@ function ServiceItemForm({
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label>Category</Label>
-          <Select
-            value={data.category || "Other"}
-            onValueChange={(v) => onChange("category", v)}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {CATEGORIES.map((c) => (
-                <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <Input
+            value={data.category || ""}
+            onChange={(e) => onChange("category", e.target.value)}
+            placeholder="e.g. Hotel"
+          />
+          <div className="flex flex-wrap gap-1">
+            {CATEGORIES.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                onClick={() => onChange("category", c.value)}
+                className={`rounded px-2 py-0.5 text-xs transition-colors ${
+                  data.category === c.value
+                    ? "bg-[#74a2b4] text-white"
+                    : "bg-muted text-muted-foreground hover:bg-[#74a2b4]/20"
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="space-y-2">
           <Label>Subcategory</Label>
@@ -146,11 +150,15 @@ function ServiceItemForm({
         <div className="space-y-2">
           <Label>Transaction Code</Label>
           <Select
-            value={data.transaction_code_id || undefined}
+            value={txCodes.length > 0 ? (data.transaction_code_id || undefined) : undefined}
             onValueChange={(v) => onChange("transaction_code_id", v)}
           >
             <SelectTrigger>
-              <SelectValue placeholder="Select..." />
+              <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                {data.transaction_code_id && txCodes.length > 0
+                  ? (() => { const tc = txCodes.find((x) => x.id === data.transaction_code_id); return tc ? `${tc.code} - ${tc.name}` : null; })()
+                  : <span className="text-muted-foreground">{txCodes.length > 0 ? "Select..." : "Loading..."}</span>}
+              </span>
             </SelectTrigger>
             <SelectContent>
               {txCodes.map((tc) => (
@@ -252,7 +260,11 @@ export default function ServiceItemsPage() {
         },
       ]}
       defaultValues={{ unit_type: "day", color: "#6B7280", category: "Other", active: true }}
-      orderBy={{ column: "code", ascending: true }}
+      orderBy={[
+        { column: "category", ascending: true },
+        { column: "subcategory", ascending: true },
+        { column: "code", ascending: true },
+      ]}
       renderForm={(data, onChange) => (
         <ServiceItemForm data={data} onChange={onChange} />
       )}

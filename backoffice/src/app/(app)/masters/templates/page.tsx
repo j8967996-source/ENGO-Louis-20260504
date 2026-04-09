@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +11,6 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue,
 } from "@/components/ui/select";
 import {
   Table,
@@ -133,9 +133,13 @@ export default function TemplatesPage() {
 
       <div className="space-y-2">
         <Label>Select Tour Type</Label>
-        <Select value={selectedTourType} onValueChange={(v) => setSelectedTourType(v ?? "")}>
+        <Select value={selectedTourType || undefined} onValueChange={(v) => setSelectedTourType(v ?? "")}>
           <SelectTrigger className="w-[300px]">
-            <SelectValue placeholder="Choose a tour type..." />
+            <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+              {selectedTourType && tourTypes.length > 0
+                ? (() => { const t = tourTypes.find((x) => x.id === selectedTourType); return t ? `${t.code} - ${t.name}` : null; })()
+                : <span className="text-muted-foreground">{tourTypes.length > 0 ? "Choose a tour type..." : "Loading..."}</span>}
+            </span>
           </SelectTrigger>
           <SelectContent>
             {tourTypes.map((t) => (
@@ -193,10 +197,10 @@ export default function TemplatesPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="text-destructive"
+                            className="text-red-400 hover:text-red-600 hover:bg-red-50"
                             onClick={() => deleteRow(r.id)}
                           >
-                            Del
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </TableCell>
                       </TableRow>
@@ -211,13 +215,17 @@ export default function TemplatesPage() {
               <div className="flex-1 space-y-1">
                 <Label className="text-xs">Service Item</Label>
                 <Select
-                  value={newRow.service_item_id}
+                  value={newRow.service_item_id || undefined}
                   onValueChange={(v) =>
                     setNewRow((p) => ({ ...p, service_item_id: v ?? "" }))
                   }
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="Select..." />
+                    <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                      {newRow.service_item_id && serviceItems.length > 0
+                        ? (() => { const s = serviceItems.find((x) => x.id === newRow.service_item_id); return s ? `${s.code} - ${s.name}` : null; })()
+                        : <span className="text-muted-foreground">{serviceItems.length > 0 ? "Select..." : "Loading..."}</span>}
+                    </span>
                   </SelectTrigger>
                   <SelectContent>
                     {serviceItems.map((s) => (

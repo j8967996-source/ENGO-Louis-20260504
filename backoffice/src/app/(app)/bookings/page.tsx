@@ -19,6 +19,7 @@ interface Booking {
   start_date: string;
   end_date: string;
   representative_name: string;
+  representative_contact: string | null;
   status: string;
   tour_types: { code: string; name: string } | null;
   groups: { group_number: string } | null;
@@ -39,9 +40,9 @@ export default function BookingsListPage() {
     const { data, error } = await supabase
       .from("bookings")
       .select(
-        "id, booking_number, start_date, end_date, representative_name, status, tour_types(code, name), groups(group_number), booking_guides(role, guides(name))"
+        "id, booking_number, start_date, end_date, representative_name, representative_contact, status, tour_types(code, name), groups(group_number), booking_guides(role, guides(name))"
       )
-      .order("start_date", { ascending: false });
+      .order("start_date", { ascending: true });
     if (error) toast.error(error.message);
     else setBookings((data as unknown as Booking[]) || []);
     setLoading(false);
@@ -65,7 +66,7 @@ export default function BookingsListPage() {
             <TableRow>
               <TableHead>Booking #</TableHead>
               <TableHead>Period</TableHead>
-              <TableHead>Representative</TableHead>
+              <TableHead>Rep / Contact</TableHead>
               <TableHead>Tour Type</TableHead>
               <TableHead>Group</TableHead>
               <TableHead>Guide</TableHead>
@@ -86,8 +87,10 @@ export default function BookingsListPage() {
                 </TableCell>
               </TableRow>
             ) : (
-              bookings.map((b) => (
-                <TableRow key={b.id} className="cursor-pointer hover:bg-[#f9fafb]">
+              bookings.map((b) => {
+                const isPrivate = !b.groups;
+                return (
+                <TableRow key={b.id} className={`cursor-pointer ${isPrivate ? "bg-amber-50 hover:bg-amber-100/70" : "hover:bg-[#f9fafb]"}`}>
                   <TableCell>
                     <a href={`/bookings/${b.id}`} className="font-medium text-[#74a2b4] hover:underline">
                       {b.booking_number}
@@ -96,7 +99,12 @@ export default function BookingsListPage() {
                   <TableCell className="text-sm">
                     {b.start_date} ~ {b.end_date}
                   </TableCell>
-                  <TableCell>{b.representative_name}</TableCell>
+                  <TableCell>
+                    {b.representative_contact && (
+                      <div>{b.representative_contact}</div>
+                    )}
+                    <div className="text-xs text-[#9ca3af]">{b.representative_name}</div>
+                  </TableCell>
                   <TableCell>{b.tour_types?.code || "-"}</TableCell>
                   <TableCell>
                     {b.groups ? (
@@ -117,7 +125,8 @@ export default function BookingsListPage() {
                     </Badge>
                   </TableCell>
                 </TableRow>
-              ))
+                );
+              })
             )}
           </TableBody>
         </Table>

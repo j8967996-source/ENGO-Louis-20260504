@@ -32,9 +32,9 @@ export default async function AppLayout({
   return (
     <>
       <AppSidebar username={username} />
-      <div className="ml-[260px] min-h-screen">
+      <div className="ml-[260px] flex h-screen flex-col">
         {/* Top bar */}
-        <header className="sticky top-0 z-40 flex h-[60px] items-center border-b border-border bg-white/90 px-6 backdrop-blur-sm">
+        <header className="flex h-[60px] shrink-0 items-center border-b border-border bg-white/90 px-6">
           <h2 className="text-[15px] font-semibold text-foreground">
             El Nido Go
           </h2>

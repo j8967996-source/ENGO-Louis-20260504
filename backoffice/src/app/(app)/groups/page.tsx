@@ -29,7 +29,7 @@ export default function GroupsListPage() {
       const { data, error } = await supabase
         .from("groups")
         .select("id, group_number, start_date, end_date, notes, tour_types(code, name), group_guides(role, guides(name, calendar_color))")
-        .order("start_date", { ascending: false });
+        .order("start_date", { ascending: true });
       if (error) toast.error(error.message);
       else setGroups((data as unknown as Group[]) || []);
       setLoading(false);
@@ -66,7 +66,7 @@ export default function GroupsListPage() {
                   <a href={`/groups/${g.id}`} className="font-medium text-[#74a2b4] hover:underline">{g.group_number}</a>
                 </TableCell>
                 <TableCell className="text-sm">{g.start_date} ~ {g.end_date}</TableCell>
-                <TableCell>{g.tour_types?.code || "-"}</TableCell>
+                <TableCell>{g.tour_types ? `${g.tour_types.code} - ${g.tour_types.name}` : "-"}</TableCell>
                 <TableCell>
                   {g.group_guides?.filter((gg) => gg.role === "guide").map((gg) => (
                     <span key={gg.guides?.name} className="mr-2 inline-flex items-center gap-1 text-sm">

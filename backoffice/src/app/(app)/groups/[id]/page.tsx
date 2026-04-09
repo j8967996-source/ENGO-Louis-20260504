@@ -1,15 +1,19 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
+import { Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select, SelectContent, SelectItem, SelectTrigger,
 } from "@/components/ui/select";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -44,6 +48,7 @@ interface Guide { id: string; name: string; role: string; calendar_color: string
 
 export default function GroupDetailPage() {
   const params = useParams();
+  const router = useRouter();
   const id = params.id as string;
   const isNew = id === "new";
   const supabase = createClient();
@@ -54,6 +59,8 @@ export default function GroupDetailPage() {
   const [guides, setGuides] = useState<Guide[]>([]);
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const [optionsLoaded, setOptionsLoaded] = useState(false);
   const [form, setForm] = useState({
@@ -103,7 +110,7 @@ export default function GroupDetailPage() {
     const summaries: BookingSummary[] = [];
     for (const b of bks) {
       const [guestRes, flightRes, folioRes] = await Promise.all([
-        supabase.from("guests").select("id", { count: "exact", head: true }).eq("booking_id", b.id).eq("is_cancelled", false),
+        supabase.from("guests").select("id").eq("booking_id", b.id).eq("is_cancelled", false),
         supabase.from("flights").select("type, flight_date, flight_time, departure_airport, arrival_airport").eq("booking_id", b.id).order("flight_date"),
         supabase.from("folio_lines").select("type, amount, status").eq("booking_id", b.id).eq("status", "posted"),
       ]);
@@ -111,7 +118,7 @@ export default function GroupDetailPage() {
       const payment = (folioRes.data || []).filter((f: any) => f.type === "payment" || f.type === "refund").reduce((s: number, f: any) => s + Number(f.amount), 0);
       summaries.push({
         ...b,
-        guest_count: guestRes.count || 0,
+        guest_count: guestRes.data?.length || 0,
         balance: revenue - payment,
         flights: (flightRes.data as any[]) || [],
       });
@@ -130,8 +137,8 @@ export default function GroupDetailPage() {
     if (isNew) {
       const [yy, mm, dd] = form.start_date.split("-");
       const prefix = `GR-${yy.slice(2)}${mm}${dd}`;
-      const { count } = await supabase.from("groups").select("id", { count: "exact", head: true }).like("group_number", `${prefix}%`);
-      const group_number = `${prefix}-${String((count || 0) + 1).padStart(3, "0")}`;
+      const tourTypeCode = tourTypes.find((t) => t.id === form.tour_type_id)?.code || "GRP";
+      const group_number = `${prefix}-${tourTypeCode}`;
       const { data, error } = await supabase.from("groups").insert({ ...payload, group_number }).select("id").single();
       if (error) { toast.error(error.message); setSaving(false); return; }
       groupId = data.id;
@@ -154,6 +161,18 @@ export default function GroupDetailPage() {
     setSaving(false);
   }
 
+  async function handleDelete() {
+    setDeleting(true);
+    const { error } = await supabase.from("groups").delete().eq("id", id);
+    if (error) {
+      toast.error(error.message);
+      setDeleting(false);
+    } else {
+      toast.success("Group deleted");
+      router.replace("/groups");
+    }
+  }
+
   if (loading) return <div className="p-8 text-center text-muted-foreground">Loading...</div>;
 
   const guideOptions = guides.filter((g) => g.role === "guide");
@@ -161,27 +180,53 @@ export default function GroupDetailPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center gap-3">
-        <a href="/groups" className="text-sm text-[#6b7280] hover:text-[#111827]">&larr; Groups</a>
-        <span className="text-[#e5e7eb]">/</span>
-        <h1 className="text-lg font-semibold text-[#111827]">{isNew ? "New Group" : group?.group_number}</h1>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <a href="/groups" className="text-sm text-[#6b7280] hover:text-[#111827]">&larr; Groups</a>
+          <span className="text-[#e5e7eb]">/</span>
+          <h1 className="text-lg font-semibold text-[#111827]">{isNew ? "New Group" : group?.group_number}</h1>
+        </div>
+        {!isNew && group && (
+          <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-600 hover:bg-red-50" onClick={() => setDeleteOpen(true)}>
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        )}
       </div>
+
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Delete {group?.group_number}?</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">This action cannot be undone.</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteOpen(false)}>Cancel</Button>
+            <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
+              {deleting ? "Deleting..." : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Header form */}
       <div className="rounded-xl border border-[#e5e7eb] bg-white p-5 shadow-sm shadow-black/[0.03]">
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1.5">
+        <div className="flex flex-wrap gap-4">
+          <div className="space-y-1.5 w-44">
             <Label className="text-xs font-medium text-[#6b7280]">Start Date *</Label>
-            <Input type="date" value={form.start_date} onChange={(e) => setForm((p) => ({ ...p, start_date: e.target.value }))} />
+            <DatePicker value={form.start_date} onChange={(v) => setForm((p) => ({ ...p, start_date: v }))} />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 w-44">
             <Label className="text-xs font-medium text-[#6b7280]">End Date *</Label>
-            <Input type="date" value={form.end_date} onChange={(e) => setForm((p) => ({ ...p, end_date: e.target.value }))} />
+            <DatePicker value={form.end_date} onChange={(v) => setForm((p) => ({ ...p, end_date: v }))} />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-medium text-[#6b7280]">Tour Type *</Label>
             <Select value={optionsLoaded ? form.tour_type_id : undefined} onValueChange={(v) => setForm((p) => ({ ...p, tour_type_id: v ?? "" }))}>
-              <SelectTrigger><SelectValue placeholder={optionsLoaded ? "Select..." : "Loading..."} /></SelectTrigger>
+              <SelectTrigger>
+                <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                  {form.tour_type_id && optionsLoaded
+                    ? (() => { const t = tourTypes.find((x) => x.id === form.tour_type_id); return t ? `${t.code} - ${t.name}` : null; })()
+                    : <span className="text-muted-foreground">{optionsLoaded ? "Select..." : "Loading..."}</span>}
+                </span>
+              </SelectTrigger>
               <SelectContent>
                 {tourTypes.map((t) => (<SelectItem key={t.id} value={t.id}>{t.code} - {t.name}</SelectItem>))}
               </SelectContent>
@@ -198,7 +243,7 @@ export default function GroupDetailPage() {
               ))}
             </div>
           </div>
-          <div className="space-y-1.5 lg:col-span-4">
+          <div className="space-y-1.5 w-full">
             <Label className="text-xs font-medium text-[#6b7280]">Notes</Label>
             <Textarea value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} rows={2} />
           </div>
@@ -226,11 +271,11 @@ export default function GroupDetailPage() {
                   <TableRow>
                     <TableHead>Booking</TableHead>
                     <TableHead>Representative</TableHead>
-                    <TableHead>Pax</TableHead>
-                    <TableHead className="text-right">Balance</TableHead>
-                    <TableHead>Notes</TableHead>
+                    <TableHead className="w-[60px] text-center">Pax</TableHead>
                     <TableHead>Pickup</TableHead>
                     <TableHead>Dropoff</TableHead>
+                    <TableHead className="w-[100px] text-right">Balance</TableHead>
+                    <TableHead>Notes</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -245,17 +290,19 @@ export default function GroupDetailPage() {
                           <a href={`/bookings/${b.id}`} className="font-medium text-[#74a2b4] hover:underline">{b.booking_number}</a>
                         </TableCell>
                         <TableCell>{b.representative_name}</TableCell>
-                        <TableCell>{b.guest_count}</TableCell>
-                        <TableCell className={`text-right font-medium ${b.balance > 0 ? "text-amber-600" : "text-green-600"}`}>
-                          {b.balance.toLocaleString()}
-                        </TableCell>
-                        <TableCell className="max-w-[150px] truncate text-xs text-[#6b7280]">{b.special_notes || "-"}</TableCell>
+                        <TableCell className="text-center">{b.guest_count}</TableCell>
                         <TableCell className="text-xs">
-                          {pickup ? `${pickup.flight_date} ${pickup.flight_time || ""} ${pickup.departure_airport}→${pickup.arrival_airport}` : "-"}
+                          {pickup ? `${pickup.flight_date} ${pickup.flight_time ? pickup.flight_time.slice(0, 5) : ""} ${pickup.departure_airport}→${pickup.arrival_airport}` : "-"}
                         </TableCell>
                         <TableCell className="text-xs">
-                          {dropoff ? `${dropoff.flight_date} ${dropoff.flight_time || ""} ${dropoff.departure_airport}→${dropoff.arrival_airport}` : "-"}
+                          {dropoff ? `${dropoff.flight_date} ${dropoff.flight_time ? dropoff.flight_time.slice(0, 5) : ""} ${dropoff.departure_airport}→${dropoff.arrival_airport}` : "-"}
                         </TableCell>
+                        <TableCell className="text-right">
+                          <span className={`text-sm font-semibold ${b.balance > 0 ? "text-amber-600" : "text-green-600"}`}>
+                            {b.balance > 0 ? b.balance.toLocaleString() : "✓"}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-xs text-[#6b7280]">{b.special_notes || "-"}</TableCell>
                       </TableRow>
                     );
                   })}
@@ -278,14 +325,13 @@ export default function GroupDetailPage() {
 function ItinerarySummary({ bookingIds, groupStartDate, groupEndDate }: { bookingIds: string[]; groupStartDate: string; groupEndDate: string }) {
   const supabase = createClient();
   const [items, setItems] = useState<any[]>([]);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (bookingIds.length === 0) return;
     (async () => {
       const { data } = await supabase
         .from("order_items")
-        .select("*, service_items(code, name, color), bookings(booking_number)")
+        .select("*, service_items(code, name, color, category, unit_type), bookings(booking_number, representative_name)")
         .in("booking_id", bookingIds)
         .order("service_date")
         .order("service_item_id");
@@ -293,67 +339,90 @@ function ItinerarySummary({ bookingIds, groupStartDate, groupEndDate }: { bookin
     })();
   }, [bookingIds.join(",")]);
 
-  // Group by date + service item
-  const grouped: Record<string, { service: string; color: string; total_qty: number; total_price: number; details: any[] }> = {};
-  for (const item of items) {
-    const key = `${item.service_date}|${item.service_items?.code}`;
-    if (!grouped[key]) {
-      grouped[key] = { service: `${item.service_items?.code} - ${item.service_items?.name}`, color: item.service_items?.color || "#6B7280", total_qty: 0, total_price: 0, details: [] };
-    }
-    grouped[key].total_qty += Number(item.quantity);
-    grouped[key].total_price += Number(item.total_price);
-    grouped[key].details.push(item);
+  function isRoomItem(item: any) {
+    const cat = (item.service_items?.category || "").toLowerCase();
+    const name = (item.service_items?.name || "").toLowerCase();
+    const unitType = (item.service_items?.unit_type || "").toLowerCase();
+    return unitType === "room" || unitType === "night" || cat.includes("room") || cat.includes("accommodation") || name.includes("room");
   }
 
-  const sortedKeys = Object.keys(grouped).sort();
-
-  function toggleExpand(key: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
+  // Group by date → service item
+  const byDate: Record<string, Record<string, { name: string; color: string; category: string; isRoom: boolean; total_qty: number; bookings: { number: string; rep: string; qty: number; notes: string | null }[] }>> = {};
+  for (const item of items) {
+    const date = item.service_date;
+    const code = item.service_items?.code || "?";
+    if (!byDate[date]) byDate[date] = {};
+    if (!byDate[date][code]) {
+      byDate[date][code] = {
+        name: item.service_items?.name || code,
+        color: item.service_items?.color || "#9ca3af",
+        category: item.service_items?.category || "",
+        isRoom: isRoomItem(item),
+        total_qty: 0,
+        bookings: [],
+      };
+    }
+    byDate[date][code].total_qty += Number(item.quantity);
+    byDate[date][code].bookings.push({
+      number: item.bookings?.booking_number || "",
+      rep: item.bookings?.representative_name || "",
+      qty: Number(item.quantity),
+      notes: item.notes,
     });
   }
 
+  const sortedDates = Object.keys(byDate).sort();
+
+  // Compute day number relative to group start
+  function dayNumber(date: string) {
+    const diff = (new Date(date).getTime() - new Date(groupStartDate).getTime()) / 86400000;
+    return Math.round(diff) + 1;
+  }
+
+  if (sortedDates.length === 0) {
+    return <div className="rounded-xl border border-[#e5e7eb] bg-white p-8 text-center text-muted-foreground shadow-sm">No itinerary items</div>;
+  }
+
   return (
-    <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]">
-      {sortedKeys.length === 0 ? (
-        <div className="p-6 text-center text-muted-foreground">No itinerary items</div>
-      ) : (
-        <div className="divide-y divide-[#e5e7eb]">
-          {sortedKeys.map((key) => {
-            const [date, _code] = key.split("|");
-            const g = grouped[key];
-            const isOpen = expanded.has(key);
-            return (
-              <div key={key}>
-                <button onClick={() => toggleExpand(key)} className="flex w-full items-center justify-between px-5 py-3 text-left hover:bg-[#f9fafb]">
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs font-medium text-[#6b7280]">{date}</span>
-                    <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: g.color }} />
-                    <span className="text-sm font-medium text-[#111827]">{g.service}</span>
+    <div className="space-y-3">
+      {sortedDates.map((date) => {
+        const services = byDate[date];
+        const day = dayNumber(date);
+        return (
+          <div key={date} className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]">
+            {/* Day header */}
+            <div className="border-b border-[#e5e7eb] bg-[#f9fafb] px-4 py-2.5">
+              <span className="text-sm font-semibold text-[#111827]">Day {day}</span>
+              <span className="ml-2 text-xs text-[#6b7280]">{date}</span>
+            </div>
+            {/* Services */}
+            <div className="divide-y divide-[#f3f4f6]">
+              {Object.entries(services).map(([code, s]) => (
+                <div key={code} className="px-4 py-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />
+                      <span className="text-sm font-medium text-[#111827]">{code} - {s.name}</span>
+                      {s.category && <span className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-[10px] text-[#6b7280]">{s.category}</span>}
+                    </div>
+                    <span className="text-sm font-semibold text-[#374151]">× {s.total_qty}</span>
                   </div>
-                  <div className="flex items-center gap-4 text-sm">
-                    <span className="text-[#6b7280]">Qty: {g.total_qty}</span>
-                    <span className="font-medium">{g.total_price.toLocaleString()}</span>
-                    <span className="text-[#9ca3af]">{isOpen ? "▲" : "▼"}</span>
-                  </div>
-                </button>
-                {isOpen && (
-                  <div className="border-t border-[#f3f4f6] bg-[#fafafa] px-5 py-2">
-                    {g.details.map((d: any) => (
-                      <div key={d.id} className="flex items-center justify-between py-1 text-xs text-[#6b7280]">
-                        <span>{d.bookings?.booking_number} — Qty: {d.quantity}, Notes: {d.notes || "-"}</span>
-                        <span>{Number(d.total_price).toLocaleString()}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+                  {/* Room items: show per-booking breakdown */}
+                  {s.isRoom && (
+                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 pl-4">
+                      {s.bookings.map((b, i) => (
+                        <span key={i} className="text-xs text-[#9ca3af]">
+                          {b.rep} × {b.qty}{b.notes ? ` (${b.notes})` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
