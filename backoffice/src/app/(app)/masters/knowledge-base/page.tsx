@@ -73,6 +73,7 @@ export default function KnowledgeBasePage() {
   const [humanKwOriginal, setHumanKwOriginal] = useState("");
   const [aiResumeKwOriginal, setAiResumeKwOriginal] = useState("");
   const [savingKeywords, setSavingKeywords] = useState(false);
+  const [notifyGroupId, setNotifyGroupId] = useState<string | null>(null);
 
   // --- Articles ---
   const [articles, setArticles] = useState<KBArticle[]>([]);
@@ -90,7 +91,7 @@ export default function KnowledgeBasePage() {
     const [settingsRes, articlesRes, aiConfigRes] = await Promise.all([
       supabase.from("kb_settings").select("*").limit(1).single(),
       supabase.from("kb_articles").select("*").order("sort_order", { ascending: true }),
-      supabase.from("ai_config").select("id, human_keywords, ai_resume_keywords").limit(1).single(),
+      supabase.from("ai_config").select("id, human_keywords, ai_resume_keywords, notify_group_id").limit(1).single(),
     ]);
     if (settingsRes.data) {
       setSettings(settingsRes.data as KBSettings);
@@ -98,6 +99,7 @@ export default function KnowledgeBasePage() {
     }
     if (aiConfigRes.data) {
       setAiConfigId(aiConfigRes.data.id);
+      setNotifyGroupId(aiConfigRes.data.notify_group_id || null);
       const hk = (aiConfigRes.data.human_keywords || []).join(", ");
       const ak = (aiConfigRes.data.ai_resume_keywords || []).join(", ");
       setHumanKwDraft(hk);
@@ -319,6 +321,29 @@ export default function KnowledgeBasePage() {
         {keywordsChanged && (
           <p className="mt-2 text-xs text-amber-600">Unsaved changes</p>
         )}
+
+        {/* Notify Group Status */}
+        <div className="mt-4 rounded-lg border border-[#e5e7eb] bg-[#f9fafb] p-3">
+          <Label>客服通知群組</Label>
+          {notifyGroupId ? (
+            <div className="mt-1">
+              <p className="text-xs text-green-600">✅ 已設定，客人轉真人時會自動通知群組</p>
+              <p className="mt-1 text-[10px] text-[#9ca3af]">Group ID: {notifyGroupId}</p>
+              <p className="mt-1 text-xs text-[#9ca3af]">如需更換群組，在新群組中輸入 <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[#111827]">/setnotify</code> 即可覆蓋。</p>
+            </div>
+          ) : (
+            <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-3">
+              <p className="text-xs font-medium text-amber-800">⚠️ 尚未設定通知群組</p>
+              <p className="mt-1.5 text-xs text-amber-700">設定步驟：</p>
+              <ol className="mt-1 list-inside list-decimal space-y-0.5 text-xs text-amber-700">
+                <li>將深深小助手 Bot 加入你們的<strong>客服 LINE 群組</strong></li>
+                <li>在群組中輸入 <code className="rounded bg-white px-1.5 py-0.5 font-mono font-bold text-[#111827]">/setnotify</code></li>
+                <li>Bot 回覆確認後即完成</li>
+              </ol>
+              <p className="mt-1.5 text-xs text-amber-600">完成後，客人觸發轉真人客服時，該群組會收到推播通知。</p>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* ===== FAQ Articles Section ===== */}

@@ -65,23 +65,98 @@ async function getKeywords() {
 
   const { data } = await supabase
     .from("ai_config")
-    .select("human_keywords, ai_resume_keywords")
+    .select("human_keywords, ai_resume_keywords, notify_group_id")
     .limit(1)
     .single();
 
   cachedKeywords = {
     humanKeywords: (data?.human_keywords && data.human_keywords.length > 0) ? data.human_keywords : DEFAULT_HUMAN_KEYWORDS,
     aiResumeKeywords: (data?.ai_resume_keywords && data.ai_resume_keywords.length > 0) ? data.ai_resume_keywords : DEFAULT_AI_RESUME_KEYWORDS,
+    notifyGroupId: data?.notify_group_id || null,
   };
   keywordsTime = now;
 
   return cachedKeywords;
 }
 
+// ============================================
+// 客服群組通知
+// ============================================
+
 /**
- * 處理單一 LINE event
+ * 推播通知到客服群組
+ */
+async function notifyStaffGroup(client, groupId, customerName, triggerMessage) {
+  try {
+    await client.pushMessage({
+      to: groupId,
+      messages: [
+        {
+          type: "text",
+          text: `🔔 客人「${customerName}」需要真人客服！\n💬 「${triggerMessage}」\n\n請到 LINE OA 後台回覆。`,
+        },
+      ],
+    });
+    console.log(`[Notify] Sent notification to group ${groupId}`);
+  } catch (err) {
+    console.error("[Notify] Failed to send group notification:", err.message);
+  }
+}
+
+/**
+ * 取得客人的 LINE 顯示名稱
+ */
+async function getDisplayName(client, userId) {
+  try {
+    const profile = await client.getProfile(userId);
+    return profile.displayName;
+  } catch {
+    return "未知客人";
+  }
+}
+
+/**
+ * 處理群組指令（例如 /setnotify）
+ */
+async function handleGroupEvent(event, client) {
+  if (event.type !== "message" || event.message.type !== "text") return null;
+
+  const msg = event.message.text.trim();
+  const groupId = event.source.groupId;
+
+  if (msg === "/setnotify" && groupId) {
+    // 把這個群組設為通知目標
+    await supabase
+      .from("ai_config")
+      .update({ notify_group_id: groupId, updated_at: new Date().toISOString() })
+      .not("id", "is", null); // update all rows (should be single row)
+
+    // 清除快取
+    cachedKeywords = null;
+
+    return client.replyMessage({
+      replyToken: event.replyToken,
+      messages: [
+        {
+          type: "text",
+          text: "✅ 已設定此群組為客服通知群組！\n之後客人觸發轉真人客服時，會在這裡收到通知。",
+        },
+      ],
+    });
+  }
+
+  return null;
+}
+
+/**
+ * 處理單一 LINE event（1對1聊天）
  */
 async function handleEvent(event, client) {
+  // 群組訊息走另一個 handler
+  if (event.source.type === "group" || event.source.type === "room") {
+    return handleGroupEvent(event, client);
+  }
+
   if (event.type !== "message" || event.message.type !== "text") {
     return null;
   }
@@ -123,12 +198,20 @@ async function handleEvent(event, client) {
   if (humanKeywords.some((kw) => userMessage.includes(kw))) {
     await switchToHuman(userId);
     await saveMessage(userId, "user", userMessage);
+
+    // 推播通知到客服群組
+    const { notifyGroupId } = await getKeywords();
+    if (notifyGroupId) {
+      const name = await getDisplayName(client, userId);
+      notifyStaffGroup(client, notifyGroupId, name, userMessage);
+    }
+
     return client.replyMessage({
       replyToken: event.replyToken,
       messages: [
         {
           type: "text",
-          text: "好的，已為您轉接真人客服 🙋 請稍候，我們的客服人員會盡快回覆您！",
+          text: "好的！收到您的需求～ ✨ 請稍候，我們的客服人員會盡快回覆您！",
         },
       ],
     });
@@ -138,6 +221,14 @@ async function handleEvent(event, client) {
   if (isOverLimit(tokensUsed)) {
     await switchToHuman(userId);
     await saveMessage(userId, "user", userMessage);
+
+    // 推播通知到客服群組
+    const { notifyGroupId } = await getKeywords();
+    if (notifyGroupId) {
+      const name = await getDisplayName(client, userId);
+      notifyStaffGroup(client, notifyGroupId, name, "（AI 額度用完，自動轉真人）");
+    }
+
     return client.replyMessage({
       replyToken: event.replyToken,
       messages: [
