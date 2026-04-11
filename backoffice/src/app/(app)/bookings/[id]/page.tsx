@@ -171,8 +171,8 @@ export default function BookingDetailPage() {
                       ✓ 確認接單 (open)
                     </DropdownMenuItem>
                   )}
-                  {(st === "draft" || st === "open" || st === "quoted") && (
-                    <DropdownMenuItem onClick={() => handleStatusChange("completed")} className={st === "completed" ? "font-semibold" : ""}>
+                  {st !== "completed" && st !== "cancelled" && (
+                    <DropdownMenuItem onClick={() => handleStatusChange("completed")}>
                       ✓ completed
                     </DropdownMenuItem>
                   )}
