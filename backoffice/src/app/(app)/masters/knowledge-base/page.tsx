@@ -279,6 +279,44 @@ export default function KnowledgeBasePage() {
         {promptChanged && (
           <p className="mt-2 text-xs text-amber-600">Unsaved changes</p>
         )}
+
+        {/* 系統自動附加內容預覽 */}
+        <details className="mt-4">
+          <summary className="cursor-pointer text-xs font-medium text-[#74a2b4] hover:text-[#5d8a9c]">
+            查看系統自動附加的內容（AI 最終收到的完整 Prompt）
+          </summary>
+          <div className="mt-2 rounded-lg border border-dashed border-[#e5e7eb] bg-[#f9fafb] p-4">
+            <p className="mb-2 text-[10px] text-[#9ca3af]">以下內容由系統自動附加在你的 System Prompt 後面，你不需要在上面重複寫這些：</p>
+            <pre className="whitespace-pre-wrap text-xs text-[#374151] font-mono leading-relaxed">{`
+## ⚠️ 嚴格回答規範（最高優先級）
+- 你只能根據下方「核心問答集」中的內容來回答問題。
+- 如果問題的答案不在核心問答集中，你必須誠實說「這部分我不太確定呢」，然後引導客人輸入【我要真人客服】由真人為他們解答。
+- 絕對禁止自行推測、補充、或編造任何知識庫中沒有提到的資訊。
+- 不確定的事情寧可不說，也不要猜測回答。
+
+## 📝 格式規範
+- 這是 LINE 訊息，不支援 Markdown 語法。
+- 絕對不要使用 **粗體**、*斜體*、# 標題 等 Markdown 格式。
+- 要強調重點時，請用「」或【】括起來。
+- 列點請用「・」或「-」加空格。
+
+## 核心問答集
+（下方 FAQ Articles 表中所有 Active 的 Q&A 會自動帶入）
+
+## 可用行程類型
+（從 Tour Types 主檔自動讀取，例如 OCEAN: Ocean Tour）
+
+## 系統自動附加：建立訂單工具使用指引
+當預訂資訊蒐集完整（行程類型、日期、人數、代表人姓名），AI 會使用工具自動建立草稿訂單。
+・tour_type_code 必須是「可用行程類型」中的代碼
+・如果客人一次提供了多項資訊，不需要一個一個問，直接建立即可
+・建立成功後，告訴客人已收到需求，團隊會儘快確認報價
+
+【客服人員備註】
+（Chat Management 中針對該客人的備註會自動帶入）
+`.trim()}</pre>
+          </div>
+        </details>
       </div>
 
       {/* ===== Bot Keywords Section ===== */}
