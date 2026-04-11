@@ -29,6 +29,9 @@ interface TourType {
 interface Group {
   id: string;
   group_number: string;
+  start_date: string;
+  end_date: string;
+  group_guides: { guide_id: string; role: string }[];
 }
 interface Guide {
   id: string;
@@ -55,6 +58,7 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
     group_id: booking?.group_id || "",
     tour_type_id: booking?.tour_type_id || "",
     is_custom: (booking as any)?.is_custom || false,
+    custom_type: (booking as any)?.custom_type || "private",
   });
 
   const [selectedGuides, setSelectedGuides] = useState<string[]>(
@@ -67,7 +71,7 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
   useEffect(() => {
     Promise.all([
       supabase.from("tour_types").select("id, code, name").eq("active", true).order("code"),
-      supabase.from("groups").select("id, group_number").order("group_number"),
+      supabase.from("groups").select("id, group_number, start_date, end_date, group_guides(guide_id, role)").order("group_number"),
       supabase.from("guides").select("id, name, role, calendar_color").eq("active", true).order("name"),
     ]).then(([ttRes, grpRes, guideRes]) => {
       setTourTypes(ttRes.data || []);
@@ -78,7 +82,33 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
   }, []);
 
   function setField(key: string, value: string) {
-    setForm((prev) => ({ ...prev, [key]: value }));
+    setForm((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === "group_id") {
+        // value is "" (private), "__day_tour__", or an actual group id
+        if (value === "__day_tour__") {
+          next.is_custom = true;
+          next.custom_type = "day_tour";
+          next.group_id = "";
+        } else if (!value) {
+          next.is_custom = true;
+          next.custom_type = "private";
+          next.group_id = "";
+        } else {
+          next.is_custom = false;
+          next.custom_type = "private";
+          next.group_id = value;
+          const grp = groups.find((g) => g.id === value);
+          if (grp) {
+            next.start_date = grp.start_date;
+            next.end_date = grp.end_date;
+            setSelectedGuides(grp.group_guides.filter((g) => g.role === "guide").map((g) => g.guide_id));
+            setSelectedHelpers(grp.group_guides.filter((g) => g.role === "helper").map((g) => g.guide_id));
+          }
+        }
+      }
+      return next;
+    });
   }
 
   async function handleSave() {
@@ -222,26 +252,43 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
         <div className="grid grid-cols-3 gap-3">
           <div className="space-y-1.5">
             <Label className="text-xs font-medium text-[#6b7280]">Group (Merged)</Label>
-            <Select
-              value={optionsLoaded ? (form.group_id || "__none__") : undefined}
-              onValueChange={(v) => setField("group_id", v === "__none__" ? "" : (v ?? ""))}
-            >
-              <SelectTrigger>
-                <span data-slot="select-value" className="flex flex-1 text-left text-sm">
-                  {optionsLoaded
-                    ? form.group_id
-                      ? (groups.find((g) => g.id === form.group_id)?.group_number ?? <span className="text-muted-foreground">Select...</span>)
-                      : "None (standalone)"
-                    : <span className="text-muted-foreground">Loading...</span>}
-                </span>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none__">None (standalone)</SelectItem>
-                {groups.map((g) => (
-                  <SelectItem key={g.id} value={g.id}>{g.group_number}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex items-center gap-2">
+              <Select
+                value={optionsLoaded
+                  ? (form.group_id || (form.custom_type === "day_tour" ? "__day_tour__" : "__none__"))
+                  : undefined}
+                onValueChange={(v) => setField("group_id", v ?? "")}
+              >
+                <SelectTrigger>
+                  <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                    {optionsLoaded
+                      ? form.group_id
+                        ? (groups.find((g) => g.id === form.group_id)?.group_number ?? <span className="text-muted-foreground">Select...</span>)
+                        : form.custom_type === "day_tour"
+                          ? "☀ Day Tour"
+                          : "♥ Private Group"
+                      : <span className="text-muted-foreground">Loading...</span>}
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">♥ Private Group</SelectItem>
+                  <SelectItem value="__day_tour__">☀ Day Tour</SelectItem>
+                  {groups.map((g) => (
+                    <SelectItem key={g.id} value={g.id}>{g.group_number}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {form.is_custom && form.start_date && form.tour_type_id && (() => {
+                const [yy, mm, dd] = form.start_date.split("-");
+                const code = tourTypes.find((t) => t.id === form.tour_type_id)?.code || "TOURCODE";
+                const icon = form.custom_type === "day_tour" ? "☀" : "♥";
+                return (
+                  <span className="shrink-0 rounded-md bg-[#74a2b4]/15 px-2.5 py-1 text-xs font-mono font-medium text-[#74a2b4]">
+                    {icon} BK-{yy.slice(2)}{mm}{dd}-{code}
+                  </span>
+                );
+              })()}
+            </div>
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-medium text-[#6b7280]">Guides</Label>
@@ -292,38 +339,7 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
           </div>
         </div>
 
-        {/* Row 3: Custom Group toggle */}
-        <label className={`flex w-full cursor-pointer items-center justify-between rounded-lg border-2 px-4 py-3 transition-colors ${
-          form.is_custom
-            ? "border-[#74a2b4] bg-[#74a2b4]/8"
-            : "border-dashed border-[#d1d5db] hover:border-[#74a2b4]/60 hover:bg-[#f9fafb]"
-        }`}>
-          <div className="flex items-center gap-3">
-            <input
-              type="checkbox"
-              checked={form.is_custom}
-              onChange={(e) => setForm((prev) => ({ ...prev, is_custom: e.target.checked }))}
-              className="h-4 w-4 rounded border-[#d1d5db] accent-[#74a2b4]"
-            />
-            <div>
-              <p className={`text-sm font-semibold ${form.is_custom ? "text-[#74a2b4]" : "text-[#374151]"}`}>
-                Custom / Private Group
-              </p>
-              <p className="text-xs text-[#9ca3af]">Booking # will use the tour type code instead of sequential number</p>
-            </div>
-          </div>
-          {form.is_custom && form.start_date && form.tour_type_id && (() => {
-            const [yy, mm, dd] = form.start_date.split("-");
-            const code = tourTypes.find((t) => t.id === form.tour_type_id)?.code || "TOURCODE";
-            return (
-              <span className="rounded-md bg-[#74a2b4]/15 px-3 py-1 text-sm font-mono font-medium text-[#74a2b4]">
-                BK-{yy.slice(2)}{mm}{dd}-{code}
-              </span>
-            );
-          })()}
-        </label>
-
-        {/* Row 4: Notes */}
+        {/* Row 3: Notes */}
         <div className="space-y-1.5">
           <Label className="text-xs font-medium text-[#6b7280]">Special Notes</Label>
           <Textarea value={form.special_notes} onChange={(e) => setField("special_notes", e.target.value)} rows={2} />

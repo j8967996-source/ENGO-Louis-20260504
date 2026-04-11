@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Trash2, Pencil } from "lucide-react";
+import { Trash2, Pencil, Upload } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,6 +14,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -24,6 +25,7 @@ interface Guest {
   name_zh: string | null;
   name_en: string;
   age: number | null;
+  gender: string | null;
   passport_file_url: string | null;
   is_cancelled: boolean;
   birthday: string | null;
@@ -37,6 +39,9 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Guest | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkText, setBulkText] = useState("");
+  const [bulkSaving, setBulkSaving] = useState(false);
 
   const fetch = useCallback(async () => {
     const { data } = await supabase
@@ -50,18 +55,27 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
   useEffect(() => { fetch(); }, [fetch]);
 
   function openNew() {
-    setEditing({ is_cancelled: false, birthday: null });
+    setEditing({ is_cancelled: false, birthday: null, gender: null });
     setDialogOpen(true);
   }
 
   async function handleSave() {
     if (!editing?.name_en) { toast.error("English name is required"); return; }
     setSaving(true);
-    const { id, birthday, ...rest } = editing as any;
-    const payload = { ...rest, ...(birthday ? { birthday } : {}) };
+    // Only send known editable fields — avoid passing DB-managed columns (booking_id, created_at…)
+    const e = editing as any;
+    const payload: Record<string, unknown> = {
+      name_en:           e.name_en ?? "",
+      name_zh:           e.name_zh ?? null,
+      age:               e.age ?? null,
+      gender:            e.gender ?? null,
+      birthday:          e.birthday || null,
+      is_cancelled:      e.is_cancelled ?? false,
+      passport_file_url: e.passport_file_url ?? null,
+    };
     let error;
-    if (id) {
-      ({ error } = await supabase.from("guests").update(payload).eq("id", id));
+    if (e.id) {
+      ({ error } = await supabase.from("guests").update(payload).eq("id", e.id));
     } else {
       ({ error } = await supabase.from("guests").insert({ ...payload, booking_id: bookingId }));
     }
@@ -79,6 +93,92 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
     fetch();
   }
 
+  function parseBulkText(text: string) {
+    const trimmed = text.trim();
+
+    // ── Format 2: label-colon blocks (e.g. 中文姓名：許程凱) ──────────────
+    // Detect by presence of full-width colon ：
+    if (trimmed.includes("：")) {
+      const blocks = trimmed.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+      return blocks.flatMap((block) => {
+        const kv: Record<string, string> = {};
+        for (const line of block.split("\n")) {
+          const idx = line.search(/[：:]/);
+          if (idx > 0) {
+            kv[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+          }
+        }
+
+        // name_zh: 中文姓名
+        const name_zh = Object.entries(kv).find(([k]) => k.includes("中文") || k.includes("姓名"))?.[1]?.trim() || null;
+
+        // name_en: 英文拼音 / 護照
+        const name_en_raw = Object.entries(kv).find(([k]) => k.includes("英文") || k.includes("拼音") || k.includes("護照"))?.[1] || "";
+        // Normalize: "HSU, CHENG-KAI" → "HSU CHENG-KAI"
+        const name_en = name_en_raw.replace(/,/g, "").replace(/\s+/g, " ").trim().toUpperCase();
+
+        // birthday + age: 西元生日 / 年紀
+        const dobRaw = Object.entries(kv).find(([k]) => k.includes("生日") || k.includes("年紀") || k.includes("出生"))?.[1] || "";
+        const dobMatch = dobRaw.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+        const birthday = dobMatch
+          ? `${dobMatch[1]}-${dobMatch[2].padStart(2, "0")}-${dobMatch[3].padStart(2, "0")}`
+          : null;
+        // Age: after ，or ,
+        const ageMatch = dobRaw.match(/[，,]\s*(\d+)/);
+        const age = ageMatch
+          ? parseInt(ageMatch[1])
+          : birthday
+            ? (() => {
+                const today = new Date(); const b = new Date(birthday);
+                let a = today.getFullYear() - b.getFullYear();
+                if (today.getMonth() < b.getMonth() || (today.getMonth() === b.getMonth() && today.getDate() < b.getDate())) a--;
+                return a;
+              })()
+            : null;
+
+        // gender: 性別
+        const genderRaw = Object.entries(kv).find(([k]) => k.includes("性別"))?.[1]?.trim().toUpperCase() || "";
+        const gender = genderRaw.startsWith("F") ? "F" : genderRaw.startsWith("M") ? "M" : null;
+
+        if (!name_en && !name_zh) return [];
+        return [{ name_en, age, name_zh, birthday, gender }];
+      }).filter((g) => g.name_en.length > 0 || !!g.name_zh);
+    }
+
+    // ── Format 1: tab-separated (English name → age → Chinese name) ──────
+    return text.split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .map((line) => {
+        const cols = line.split("\t").map((c) => c.trim());
+        return {
+          name_en: cols[0] || "",
+          age: cols[1] ? parseInt(cols[1]) || null : null,
+          name_zh: cols[2] || null,
+          birthday: null as string | null,
+          gender: null as string | null,
+        };
+      })
+      .filter((g) => g.name_en.length > 0);
+  }
+
+  async function handleBulkSave() {
+    const rows = parseBulkText(bulkText);
+    if (rows.length === 0) { toast.error("No valid rows found"); return; }
+    setBulkSaving(true);
+    const { error } = await supabase.from("guests").insert(
+      rows.map((r) => ({ ...r, booking_id: bookingId, is_cancelled: false }))
+    );
+    if (error) toast.error(error.message);
+    else {
+      toast.success(`${rows.length} guests imported`);
+      setBulkOpen(false);
+      setBulkText("");
+      fetch();
+    }
+    setBulkSaving(false);
+  }
+
   async function toggleCancel(g: Guest) {
     await supabase.from("guests").update({ is_cancelled: !g.is_cancelled }).eq("id", g.id);
     fetch();
@@ -93,16 +193,22 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
           <h3 className="text-sm font-semibold text-[#111827]">Guests</h3>
           <Badge variant="outline">{activePax} pax</Badge>
         </div>
-        <button onClick={openNew} className="rounded-md bg-[#74a2b4] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#628d9e]">
-          + Add Guest
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => setBulkOpen(true)} className="flex items-center gap-1.5 rounded-md border border-[#e5e7eb] px-3 py-1.5 text-xs font-medium text-[#6b7280] hover:bg-[#f3f4f6]">
+            <Upload className="h-3.5 w-3.5" /> Bulk Import
+          </button>
+          <button onClick={openNew} className="rounded-md bg-[#74a2b4] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#628d9e]">
+            + Add Guest
+          </button>
+        </div>
       </div>
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead>English Name</TableHead>
             <TableHead>Chinese Name</TableHead>
-            <TableHead>Age</TableHead>
+            <TableHead className="w-[50px]">Sex</TableHead>
+            <TableHead className="w-[60px]">Age</TableHead>
             <TableHead>Birthday</TableHead>
             <TableHead>Status</TableHead>
             <TableHead className="w-[80px]" />
@@ -110,11 +216,16 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
         </TableHeader>
         <TableBody>
           {guests.length === 0 ? (
-            <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground">No guests</TableCell></TableRow>
+            <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground">No guests</TableCell></TableRow>
           ) : guests.map((g) => (
             <TableRow key={g.id} className={g.is_cancelled ? "opacity-50" : ""}>
               <TableCell className="font-medium">{g.name_en}</TableCell>
               <TableCell>{g.name_zh || "-"}</TableCell>
+              <TableCell>
+                {g.gender === "M" ? <span className="text-blue-500 font-medium text-xs">M</span>
+                  : g.gender === "F" ? <span className="text-pink-500 font-medium text-xs">F</span>
+                  : <span className="text-[#d1d5db]">-</span>}
+              </TableCell>
               <TableCell>{g.age ?? "-"}</TableCell>
               <TableCell>
                 {g.birthday ? <span title={g.birthday}>🎂 {g.birthday.slice(5)}</span> : "-"}
@@ -156,9 +267,32 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
                 <Label>Chinese Name</Label>
                 <Input value={editing.name_zh || ""} onChange={(e) => setEditing((p) => p ? { ...p, name_zh: e.target.value } : p)} />
               </div>
-              <div className="space-y-1.5">
-                <Label>Age</Label>
-                <Input type="number" value={editing.age ?? ""} onChange={(e) => setEditing((p) => p ? { ...p, age: e.target.value ? parseInt(e.target.value) : null } : p)} />
+              <div className="flex gap-4">
+                <div className="flex-1 space-y-1.5">
+                  <Label>Age</Label>
+                  <Input type="number" value={editing.age ?? ""} onChange={(e) => setEditing((p) => p ? { ...p, age: e.target.value ? parseInt(e.target.value) : null } : p)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Sex</Label>
+                  <div className="flex gap-1">
+                    {(["M", "F", null] as const).map((v) => (
+                      <button
+                        key={String(v)}
+                        type="button"
+                        onClick={() => setEditing((p) => p ? { ...p, gender: v } : p)}
+                        className={`rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+                          (editing as any).gender === v
+                            ? v === "M" ? "border-blue-400 bg-blue-50 text-blue-600"
+                              : v === "F" ? "border-pink-400 bg-pink-50 text-pink-600"
+                              : "border-[#d1d5db] bg-[#f9fafb] text-[#6b7280]"
+                            : "border-[#e5e7eb] text-[#6b7280] hover:bg-[#f9fafb]"
+                        }`}
+                      >
+                        {v === null ? "-" : v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
               <div className="space-y-2">
                 <label className="flex items-center gap-2 cursor-pointer">
@@ -188,6 +322,42 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <Dialog open={bulkOpen} onOpenChange={setBulkOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader><DialogTitle>Bulk Import Guests</DialogTitle></DialogHeader>
+          <div className="space-y-3 py-2">
+            <p className="text-xs text-[#6b7280] space-y-1">
+              支援兩種格式，自動辨識：<br />
+              <span className="font-semibold text-[#374151]">① 試算表格式</span>（Tab 分隔，每行一人）<br />
+              <span className="font-mono text-[#111827]">英文姓名 → 年齡 → 中文姓名</span><br />
+              <span className="font-semibold text-[#374151]">② 問卷格式</span>（含「：」的標籤，空行分隔每人）<br />
+              <span className="font-mono text-[#111827]">中文姓名：⋯ / 英文拼音：⋯ / 生日：⋯</span>
+            </p>
+            <Textarea
+              rows={10}
+              placeholder={"LIN PEI YI\t40\t林佩怡\nCHANG HSIN CHIEH\t40\t張信傑"}
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              className="font-mono text-xs"
+            />
+            {bulkText.trim() && (() => {
+              const rows = parseBulkText(bulkText);
+              return (
+                <p className="text-xs text-[#6b7280]">
+                  解析到 <span className="font-semibold text-[#111827]">{rows.length}</span> 筆資料
+                </p>
+              );
+            })()}
+          </div>
+          <DialogFooter>
+            <button onClick={() => { setBulkOpen(false); setBulkText(""); }} className="rounded-md border border-[#e5e7eb] px-4 py-2 text-sm hover:bg-[#f3f4f6]">Cancel</button>
+            <button onClick={handleBulkSave} disabled={bulkSaving || parseBulkText(bulkText).length === 0} className="rounded-md bg-[#74a2b4] px-4 py-2 text-sm font-medium text-white hover:bg-[#628d9e] disabled:opacity-50">
+              {bulkSaving ? "Importing..." : `Import ${parseBulkText(bulkText).length} Guests`}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
         <DialogContent className="max-w-sm">
           <DialogHeader><DialogTitle>Delete Guest?</DialogTitle></DialogHeader>

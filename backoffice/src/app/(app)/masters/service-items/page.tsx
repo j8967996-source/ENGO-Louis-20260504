@@ -25,12 +25,12 @@ interface ServiceItem {
   name: string;
   unit_type: string;
   transaction_code_id: string | null;
-  transaction_codes: TransactionCode | null;
   color: string;
   category: string | null;
   subcategory: string | null;
   capacity_min: number | null;
   capacity_max: number | null;
+  default_price: number | null;
   active: boolean;
 }
 
@@ -43,7 +43,7 @@ const UNIT_TYPES = [
 const CATEGORIES = [
   { value: "Hotel", label: "Hotel" },
   { value: "Tour", label: "Tour" },
-  { value: "Transportation", label: "Transportation" },
+  { value: "Transfer", label: "Transfer" },
   { value: "Meal", label: "Meal" },
   { value: "Other", label: "Other" },
 ];
@@ -192,6 +192,17 @@ function ServiceItemForm({
           </div>
         </div>
       )}
+      {/* TODO: uncomment after running: ALTER TABLE service_items ADD COLUMN default_price numeric DEFAULT 0; */}
+      {/* <div className="space-y-2">
+        <Label>Default Price <span className="text-xs text-muted-foreground">(auto-fill when added to order)</span></Label>
+        <Input
+          type="number"
+          min={0}
+          value={data.default_price ?? ""}
+          placeholder="0"
+          onChange={(e) => onChange("default_price", e.target.value ? parseFloat(e.target.value) : null)}
+        />
+      </div> */}
       <div className="space-y-2">
         <Label>Display Color</Label>
         <div className="flex flex-wrap gap-2">
@@ -220,7 +231,7 @@ export default function ServiceItemsPage() {
     <CrudPage<ServiceItem>
       title="Service Items"
       table="service_items"
-      select="*, transaction_codes(id, code, name)"
+      select="*"
       columns={[
         {
           key: "category",

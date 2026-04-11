@@ -120,9 +120,19 @@ export default function BookingsListPage() {
                       .join(", ") || "-"}
                   </TableCell>
                   <TableCell>
-                    <Badge variant={b.status === "open" ? "default" : "secondary"}>
-                      {b.status}
-                    </Badge>
+                    {(() => {
+                      const today = new Date().toISOString().slice(0, 10);
+                      const isManual = b.status === "completed" || b.status === "cancelled";
+                      const displayStatus = isManual
+                        ? b.status
+                        : today >= b.start_date ? "ongoing" : "open";
+                      const badgeClass =
+                        displayStatus === "completed" ? "bg-green-100 text-green-700 border-transparent" :
+                        displayStatus === "cancelled"  ? "bg-red-100 text-red-600 border-transparent" :
+                        displayStatus === "ongoing"    ? "bg-amber-100 text-amber-700 border-transparent" :
+                        "bg-[#74a2b4] text-white border-transparent";
+                      return <Badge variant="secondary" className={badgeClass}>{displayStatus}</Badge>;
+                    })()}
                   </TableCell>
                 </TableRow>
                 );

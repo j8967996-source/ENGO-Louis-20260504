@@ -49,6 +49,48 @@ const AIRPORTS = ["ENL", "CRK", "CEB", "PPS", "USU"];
 
 const emptyForm = (): FlightForm => ({ date: "", time: "", from: "", to: "", notes: "" });
 
+function FlightFormFields({ form, setForm, label }: { form: FlightForm; setForm: (f: FlightForm) => void; label: string }) {
+  return (
+    <div className="space-y-3 rounded-lg border p-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1">
+          <Label className="text-xs">Date</Label>
+          <DatePicker value={form.date} onChange={(v) => setForm({ ...form, date: v })} />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">Time (HH:MM)</Label>
+          <Input placeholder="e.g. 08:40" value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1">
+          <Label className="text-xs">From *</Label>
+          <Select value={form.from || undefined} onValueChange={(v) => v && setForm({ ...form, from: v })}>
+            <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+            <SelectContent>
+              {AIRPORTS.map((code) => <SelectItem key={code} value={code}>{code}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">To *</Label>
+          <Select value={form.to || undefined} onValueChange={(v) => v && setForm({ ...form, to: v })}>
+            <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+            <SelectContent>
+              {AIRPORTS.map((code) => <SelectItem key={code} value={code}>{code}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="space-y-1">
+        <Label className="text-xs">Notes</Label>
+        <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+      </div>
+    </div>
+  );
+}
+
 export function FlightsSection({ bookingId, startDate, endDate, groupStartDate, groupEndDate }: FlightsSectionProps) {
   const supabase = createClient();
   const [flights, setFlights] = useState<Flight[]>([]);
@@ -70,8 +112,8 @@ export function FlightsSection({ bookingId, startDate, endDate, groupStartDate, 
 
   function openNew() {
     setEditingFlight(null);
-    setPickup(emptyForm());
-    setDropoff(emptyForm());
+    setPickup({ date: rangeStart || "", time: "", from: "CRK", to: "ENL", notes: "" });
+    setDropoff({ date: rangeEnd || "", time: "", from: "ENL", to: "CRK", notes: "" });
     setDialogOpen(true);
   }
 
@@ -153,48 +195,6 @@ export function FlightsSection({ bookingId, startDate, endDate, groupStartDate, 
   }
 
   const isEditMode = !!editingFlight;
-
-  function FlightFormFields({ form, setForm, label }: { form: FlightForm; setForm: (f: FlightForm) => void; label: string }) {
-    return (
-      <div className="space-y-3 rounded-lg border p-3">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <Label className="text-xs">Date</Label>
-            <DatePicker value={form.date} onChange={(v) => setForm({ ...form, date: v })} />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs">Time (HH:MM)</Label>
-            <Input placeholder="e.g. 08:40" value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} />
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <Label className="text-xs">From *</Label>
-            <Select value={form.from || undefined} onValueChange={(v) => v && setForm({ ...form, from: v })}>
-              <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
-              <SelectContent>
-                {AIRPORTS.map((code) => <SelectItem key={code} value={code}>{code}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs">To *</Label>
-            <Select value={form.to || undefined} onValueChange={(v) => v && setForm({ ...form, to: v })}>
-              <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
-              <SelectContent>
-                {AIRPORTS.map((code) => <SelectItem key={code} value={code}>{code}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-        <div className="space-y-1">
-          <Label className="text-xs">Notes</Label>
-          <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]">

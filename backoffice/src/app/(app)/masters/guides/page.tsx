@@ -24,7 +24,7 @@ const COLORS = [
   { label: "Steel Blue",  value: "#6a9cac" },
   { label: "Sage Green",  value: "#7aaa7a" },
   { label: "Dusty Rose",  value: "#d4848c" },
-  { label: "Gold",        value: "#f59e0b" },
+  { label: "Gold",        value: "#D4AF37" },
   { label: "Lavender",    value: "#9888cc" },
   { label: "Peach",       value: "#d4946c" },
   { label: "Sky Blue",    value: "#6aaed4" },

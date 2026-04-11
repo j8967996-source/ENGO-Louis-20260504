@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Trash2, Pencil, Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
@@ -24,7 +25,7 @@ interface OrderItem {
   total_price: number;
   is_template_item: boolean;
   notes: string | null;
-  service_items: { code: string; name: string; color: string; unit_type: string } | null;
+  service_items: { code: string; name: string; color: string; unit_type: string; category: string | null } | null;
 }
 
 interface ServiceItem {
@@ -35,6 +36,7 @@ interface ServiceItem {
   unit_type: string;
   category: string | null;
   subcategory: string | null;
+  default_price?: number | null;
 }
 
 export function ItemsSection({ booking }: { booking: BookingData }) {
@@ -44,6 +46,7 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
   const [activePax, setActivePax] = useState(1);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Partial<OrderItem> | null>(null);
+  const [editEndDate, setEditEndDate] = useState(""); // for multi-day range (add only)
   const [saving, setSaving] = useState(false);
   const [fetchDone, setFetchDone] = useState(false);
   const [templateLoaded, setTemplateLoaded] = useState(false);
@@ -55,13 +58,15 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
   const fetchItems = useCallback(async () => {
     const { data } = await supabase
       .from("order_items")
-      .select("*, service_items(code, name, color, unit_type)")
+      .select("*, service_items(code, name, color, unit_type, category)")
       .eq("booking_id", booking.id)
       .order("service_date")
       .order("created_at");
     setItems((data as unknown as OrderItem[]) || []);
     setFetchDone(true);
   }, [booking.id]);
+
+  const [revenueTxCodeId, setRevenueTxCodeId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchItems();
@@ -71,6 +76,9 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
     // Fetch active pax count
     supabase.from("guests").select("id").eq("booking_id", booking.id).eq("is_cancelled", false)
       .then(({ data }) => setActivePax(data?.length || 1));
+    // Fetch default revenue transaction code
+    supabase.from("transaction_codes").select("id").eq("type", "revenue").eq("active", true).order("code").limit(1)
+      .then(({ data }) => setRevenueTxCodeId(data?.[0]?.id || null));
   }, [fetchItems, booking.id]);
 
   // Load template only after initial fetch confirms 0 items
@@ -142,12 +150,21 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
     return prices?.[0]?.unit_price || 0;
   }
 
+  async function resolveServicePrice(s: ServiceItem, date: string): Promise<number> {
+    // 1. Try tour-type specific pricing
+    const priceFromTable = await resolvePrice(s.id, date);
+    if (priceFromTable > 0) return priceFromTable;
+    // 2. Fallback to service item's default_price
+    return s.default_price || 0;
+  }
+
   function openAdd() {
     setSelectedService(null);
     setServiceSearch("");
+    setEditEndDate("");
     setEditing({
       service_date: booking.start_date,
-      quantity: 1,
+      // quantity left undefined so input appears empty; handleSelectService fills it
       unit_price: 0,
       total_price: 0,
       is_template_item: false,
@@ -158,6 +175,7 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
   function openEdit(item: OrderItem) {
     setSelectedService(serviceItems.find(s => s.id === item.service_item_id) || null);
     setServiceSearch("");
+    setEditEndDate("");
     setEditing({ ...item });
     setDialogOpen(true);
   }
@@ -166,7 +184,7 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
     setSelectedService(s);
     const defaultQty = s.unit_type === "pax" ? activePax : 1;
     const date = editing?.service_date || booking.start_date;
-    const price = date ? await resolvePrice(s.id, date) : 0;
+    const price = date ? await resolveServicePrice(s, date) : (s.default_price || 0);
     setEditing((p) => p ? {
       ...p,
       service_item_id: s.id,
@@ -181,18 +199,62 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
       toast.error("Service item and date are required"); return;
     }
     setSaving(true);
-    const total = (editing.quantity || 1) * (editing.unit_price || 0);
+    const qty = editing.quantity || 1;
+    const unitPrice = editing.unit_price || 0;
+    const total = qty * unitPrice;
     const { id, service_items, ...payload } = editing as any;
     payload.total_price = total;
 
     let error;
     if (id) {
+      // Edit existing — single row
       ({ error } = await supabase.from("order_items").update(payload).eq("id", id));
+    } else if (editEndDate && editEndDate > editing.service_date!) {
+      // Multi-day: one row per day, each row uses the form qty (e.g. 1/day or 2 pax/day)
+      const rows = [];
+      const cur = new Date(editing.service_date!);
+      const end = new Date(editEndDate);
+      while (cur < end) {
+        const dateStr = cur.toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
+        rows.push({ ...payload, booking_id: booking.id, service_date: dateStr });
+        cur.setDate(cur.getDate() + 1);
+      }
+      ({ error } = await supabase.from("order_items").insert(rows));
+      if (!error) toast.success(`Added ${rows.length} rows`);
     } else {
       ({ error } = await supabase.from("order_items").insert({ ...payload, booking_id: booking.id }));
     }
     if (error) toast.error(error.message);
-    else { toast.success("Saved"); setDialogOpen(false); fetchItems(); }
+    else {
+      // Auto-create revenue folio entry for new items with a price
+      if (!id && total > 0) {
+        // Fetch tx code inline to avoid race condition with state
+        const { data: txData } = await supabase
+          .from("transaction_codes").select("id").eq("type", "revenue").eq("active", true).order("code").limit(1);
+        const txId = txData?.[0]?.id;
+        if (txId) {
+          const svcName = selectedService ? `${selectedService.code} - ${selectedService.name}` : "";
+          const rows_count = (editEndDate && editEndDate > (editing?.service_date || ""))
+            ? Math.round((new Date(editEndDate).getTime() - new Date(editing!.service_date!).getTime()) / 86400000)
+            : 1;
+          const folioTotal = total * rows_count;
+          const { error: folioErr } = await supabase.from("folio_lines").insert({
+            booking_id: booking.id,
+            type: "revenue",
+            amount: folioTotal,
+            status: "posted",
+            posted_at: new Date().toISOString(),
+            transaction_code_id: txId,
+            description: `${svcName}${editing?.notes ? ` (${editing.notes})` : ""}`,
+          });
+          if (folioErr) toast.error(`Folio error: ${folioErr.message}`);
+        } else {
+          toast.warning("No revenue transaction code found — item saved but folio not updated");
+        }
+      }
+      setDialogOpen(false);
+      fetchItems();
+    }
     setSaving(false);
   }
 
@@ -242,11 +304,11 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Date</TableHead>
-            <TableHead>Service</TableHead>
-            <TableHead>Qty</TableHead>
-            <TableHead className="text-right">Unit Price</TableHead>
-            <TableHead className="text-right">Total</TableHead>
+            <TableHead className="w-[120px]">Date</TableHead>
+            <TableHead className="w-[300px]">Service</TableHead>
+            <TableHead className="w-[80px]">Qty</TableHead>
+            <TableHead className="w-[90px] text-right">Unit Price</TableHead>
+            <TableHead className="w-[80px] text-right">Total</TableHead>
             <TableHead>Notes</TableHead>
             <TableHead className="w-[80px]" />
           </TableRow>
@@ -254,25 +316,32 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
         <TableBody>
           {items.length === 0 ? (
             <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground">No items</TableCell></TableRow>
-          ) : Object.entries(dateGroups).sort(([a], [b]) => a.localeCompare(b)).map(([date, dayItems]) =>
-            dayItems.map((item, idx) => (
+          ) : Object.entries(dateGroups).sort(([a], [b]) => a.localeCompare(b)).map(([date, dayItems]) => {
+            const dayNum = booking.start_date
+              ? Math.round((new Date(date).getTime() - new Date(booking.start_date).getTime()) / 86400000) + 1
+              : null;
+            return dayItems.map((item, idx) => (
               <TableRow key={item.id}>
                 {idx === 0 && (
-                  <TableCell rowSpan={dayItems.length} className="border-r border-[#f3f4f6] align-top text-xs font-medium text-[#6b7280]">
-                    {date}
+                  <TableCell rowSpan={dayItems.length} className="border-r border-[#f3f4f6] align-top">
+                    {dayNum != null && (
+                      <span className="block text-xs font-semibold text-[#374151]">Day {dayNum}</span>
+                    )}
+                    <span className="block text-xs text-[#9ca3af]">{date}</span>
                   </TableCell>
                 )}
                 <TableCell>
                   <span className="flex items-center gap-2">
                     <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.service_items?.color || "#6B7280" }} />
-                    <span className="text-sm">{item.service_items?.code} - {item.service_items?.name}</span>
+                    {item.service_items?.category && <span className="text-[10px] font-medium uppercase tracking-wide text-[#9ca3af]">{item.service_items.category} ·</span>}
+                    <span className="text-sm">{item.service_items?.name}</span>
                     {item.is_template_item && <span className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-[10px] text-[#9ca3af]">TPL</span>}
                   </span>
                 </TableCell>
                 <TableCell className="text-sm">{item.quantity} {item.service_items?.unit_type}</TableCell>
                 <TableCell className="text-right text-sm">{Number(item.unit_price).toLocaleString()}</TableCell>
                 <TableCell className="text-right text-sm font-medium">{Number(item.total_price).toLocaleString()}</TableCell>
-                <TableCell className="max-w-[120px] truncate text-xs text-[#6b7280]">{item.notes || ""}</TableCell>
+                <TableCell className="text-xs text-[#6b7280]">{item.notes || ""}</TableCell>
                 <TableCell>
                   <div className="flex items-center gap-1">
                     <Button variant="ghost" size="sm" onClick={() => openEdit(item)}>
@@ -284,8 +353,8 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
                   </div>
                 </TableCell>
               </TableRow>
-            ))
-          )}
+            ));
+          })}
         </TableBody>
       </Table>
 
@@ -319,7 +388,7 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
                           }`}
                         >
                           <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />
-                          <span className="truncate">{s.code} - {s.name}</span>
+                          <span className="truncate">{s.name}</span>
                           <span className="ml-auto shrink-0 text-[10px] text-[#9ca3af]">{s.unit_type}</span>
                         </button>
                       ))}
@@ -337,23 +406,47 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
                   </div>
                 )}
                 <div className="space-y-1.5">
-                  <Label className="text-xs">Date *</Label>
-                  <Input
-                    type="date"
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">{!(editing as any)?.id && editEndDate ? "Start Date *" : "Date *"}</Label>
+                    {!(editing as any)?.id && (
+                      <button
+                        type="button"
+                        onClick={() => setEditEndDate(editEndDate ? "" : editing?.service_date || "")}
+                        className="text-[10px] text-[#74a2b4] hover:underline"
+                      >
+                        {editEndDate ? "✕ Single day" : "+ Multi-day range"}
+                      </button>
+                    )}
+                  </div>
+                  <DatePicker
                     value={editing.service_date || ""}
-                    onChange={async (e) => {
-                      const d = e.target.value;
+                    onChange={async (d) => {
                       const price = editing.service_item_id ? await resolvePrice(editing.service_item_id, d) : editing.unit_price || 0;
                       setEditing((p) => p ? { ...p, service_date: d, unit_price: price, total_price: (p.quantity || 1) * price } : p);
                     }}
                   />
                 </div>
+                {!(editing as any)?.id && editEndDate !== "" && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">End Date</Label>
+                    <DatePicker
+                      value={editEndDate}
+                      onChange={(v) => setEditEndDate(v)}
+                    />
+                    {editEndDate && editing?.service_date && editEndDate > editing.service_date && (
+                      <p className="text-[11px] text-[#74a2b4]">
+                        {Math.round((new Date(editEndDate).getTime() - new Date(editing.service_date).getTime()) / 86400000)} rows will be created (one per day)
+                      </p>
+                    )}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <Label className="text-xs">Qty {selectedService && `(${selectedService.unit_type})`}</Label>
                     <Input
-                      type="number" step="0.1" min={0.1}
-                      value={editing.quantity ?? 1}
+                      type="number" step="1" min={1}
+                      value={editing.quantity ?? ""}
+                      placeholder="1"
                       onChange={(e) => {
                         const q = parseFloat(e.target.value) || 1;
                         setEditing((p) => p ? { ...p, quantity: q, total_price: q * (p.unit_price || 0) } : p);
@@ -363,8 +456,9 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
                   <div className="space-y-1.5">
                     <Label className="text-xs">Unit Price</Label>
                     <Input
-                      type="number" step="0.01"
-                      value={editing.unit_price ?? 0}
+                      type="number" step="0.01" min={0}
+                      value={editing.unit_price || ""}
+                      placeholder="0"
                       onChange={(e) => {
                         const p = parseFloat(e.target.value) || 0;
                         setEditing((prev) => prev ? { ...prev, unit_price: p, total_price: (prev.quantity || 1) * p } : prev);

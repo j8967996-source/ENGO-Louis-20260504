@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Waves } from "lucide-react";
 
 export default function LoginPage() {
   const [username, setUsername] = useState("");
@@ -41,14 +42,14 @@ export default function LoginPage() {
       <div className="w-full max-w-[380px]">
         {/* Logo */}
         <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#83ccbb] to-[#5bb5a2] shadow-lg shadow-[#83ccbb]/25">
-            <span className="text-2xl font-bold text-white">H</span>
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#74a2b4] shadow-lg shadow-[#74a2b4]/30">
+            <Waves className="h-7 w-7 text-white" />
           </div>
           <h1 className="text-xl font-semibold text-[#111827]">
             El Nido Go
           </h1>
           <p className="mt-1 text-sm text-[#6b7280]">
-            Sign in with your Acumatica credentials
+            Back Office
           </p>
         </div>
 
@@ -68,7 +69,7 @@ export default function LoginPage() {
                 onChange={(e) => setUsername(e.target.value)}
                 required
                 autoFocus
-                className="w-full rounded-lg border border-[#e5e7eb] bg-white px-3 py-2.5 text-sm text-[#111827] outline-none transition-colors placeholder:text-[#9ca3af] focus:border-[#83ccbb] focus:ring-2 focus:ring-[#83ccbb]/20"
+                className="w-full rounded-lg border border-[#e5e7eb] bg-white px-3 py-2.5 text-sm text-[#111827] outline-none transition-colors placeholder:text-[#9ca3af] focus:border-[#74a2b4] focus:ring-2 focus:ring-[#74a2b4]/20"
                 placeholder="Enter your username"
               />
             </div>
@@ -85,7 +86,7 @@ export default function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                className="w-full rounded-lg border border-[#e5e7eb] bg-white px-3 py-2.5 text-sm text-[#111827] outline-none transition-colors placeholder:text-[#9ca3af] focus:border-[#83ccbb] focus:ring-2 focus:ring-[#83ccbb]/20"
+                className="w-full rounded-lg border border-[#e5e7eb] bg-white px-3 py-2.5 text-sm text-[#111827] outline-none transition-colors placeholder:text-[#9ca3af] focus:border-[#74a2b4] focus:ring-2 focus:ring-[#74a2b4]/20"
                 placeholder="Enter your password"
               />
             </div>
@@ -97,7 +98,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full rounded-lg bg-[#83ccbb] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#6fbfac] disabled:opacity-50"
+              className="w-full rounded-lg bg-[#74a2b4] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#628d9e] disabled:opacity-50"
             >
               {loading ? "Signing in..." : "Sign In"}
             </button>

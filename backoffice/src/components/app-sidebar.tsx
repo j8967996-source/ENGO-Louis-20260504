@@ -3,26 +3,31 @@
 import { useEffect, useState, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import {
+  CalendarDays, BookOpen, Users, Map,
+  Compass, UserCheck, Package, Tag, CreditCard, Code2, UserCog,
+  MessageSquare, Bot, Database, Waves,
+} from "lucide-react";
 
 const transactionItems = [
-  { title: "Calendar", href: "/", icon: "🌊" },
-  { title: "Bookings", href: "/bookings", icon: "🐚" },
-  { title: "Groups", href: "/groups", icon: "🌴" },
+  { title: "Calendar",  href: "/",         icon: CalendarDays },
+  { title: "Bookings",  href: "/bookings",  icon: BookOpen },
+  { title: "Groups",    href: "/groups",    icon: Users },
 ];
 
 const masterItems = [
-  { title: "Tour Types", href: "/masters/tour-types" },
-  { title: "Guides", href: "/masters/guides" },
-  { title: "Service Items", href: "/masters/service-items" },
-  { title: "Pricing", href: "/masters/pricing" },
-  { title: "Transaction Codes", href: "/masters/transaction-codes" },
-  { title: "Users", href: "/masters/users" },
+  { title: "Tour Types",         href: "/masters/tour-types",         icon: Compass },
+  { title: "Guides",             href: "/masters/guides",             icon: UserCheck },
+  { title: "Service Items",      href: "/masters/service-items",      icon: Package },
+  { title: "Pricing",            href: "/masters/pricing",            icon: Tag },
+  { title: "Transaction Codes",  href: "/masters/transaction-codes",  icon: CreditCard },
+  { title: "Users",              href: "/masters/users",              icon: UserCog },
 ];
 
 const aiItems = [
-  { title: "Chat Management", href: "/chat-management", icon: "💬" },
-  { title: "AI Models", href: "/masters/ai-models", icon: "🤖" },
-  { title: "Knowledge Base", href: "/masters/knowledge-base", icon: "📚" },
+  { title: "Chat Management", href: "/chat-management",      icon: MessageSquare },
+  { title: "AI Models",       href: "/masters/ai-models",    icon: Bot },
+  { title: "Knowledge Base",  href: "/masters/knowledge-base", icon: Database },
 ];
 
 interface Notification {
@@ -89,15 +94,7 @@ export function AppSidebar({ username }: { username: string }) {
       <div className="flex h-[60px] items-center justify-between border-b border-white/20 px-5">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/25">
-            <svg viewBox="0 0 100 100" className="h-7 w-7" xmlns="http://www.w3.org/2000/svg" style={{ fill: "#ffffff" }}>
-              {/* Main large pad */}
-              <ellipse cx="50" cy="65" rx="26" ry="20" />
-              {/* 4 toe circles in arc */}
-              <circle cx="18" cy="45" r="10" />
-              <circle cx="37" cy="33" r="10" />
-              <circle cx="63" cy="33" r="10" />
-              <circle cx="82" cy="45" r="10" />
-            </svg>
+            <Waves className="h-6 w-6 text-white" />
           </div>
           <div>
             <h1 className="text-sm font-semibold text-white">El Nido Go</h1>
@@ -187,7 +184,7 @@ export function AppSidebar({ username }: { username: string }) {
                       : "text-white/70 hover:bg-white/15 hover:text-white"
                   }`}
                 >
-                  <span className="text-base">{item.icon}</span>
+                  <item.icon className="h-4 w-4 shrink-0" />
                   {item.title}
                 </a>
               </li>
@@ -205,12 +202,13 @@ export function AppSidebar({ username }: { username: string }) {
               <li key={item.href}>
                 <a
                   href={item.href}
-                  className={`block rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
+                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
                     isActive(item.href)
                       ? "bg-white/25 text-white font-semibold"
                       : "text-white/70 hover:bg-white/15 hover:text-white"
                   }`}
                 >
+                  <item.icon className="h-4 w-4 shrink-0" />
                   {item.title}
                 </a>
               </li>
@@ -234,7 +232,7 @@ export function AppSidebar({ username }: { username: string }) {
                       : "text-white/70 hover:bg-white/15 hover:text-white"
                   }`}
                 >
-                  <span className="text-base">{item.icon}</span>
+                  <item.icon className="h-4 w-4 shrink-0" />
                   {item.title}
                 </a>
               </li>

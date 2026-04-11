@@ -6,6 +6,7 @@ import { toDateStr, todayPH } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DatePicker } from "@/components/ui/date-picker";
 import {
   Select,
   SelectContent,
@@ -74,12 +75,22 @@ export default function CalendarPage() {
   const [dayoffs, setDayoffs] = useState<{ id: string; guide_id: string; start_date: string; end_date: string; guides: { name: string; calendar_color: string } }[]>([]);
 
   // Flight extended stay shadows
-  const [flightShadows, setFlightShadows] = useState<{ date: string; bookingNumber: string; color: string; type: string }[]>([]);
+  const [flightShadows, setFlightShadows] = useState<{ date: string; bookingId: string; bookingNumber: string; label: string; pax: number; color: string; type: string; shadowType: "early" | "extended" }[]>([]);
+
+  // Flight shadow popover
+  const [flightPopover, setFlightPopover] = useState<{ bookingId: string; label: string; bookingNumber: string; x: number; y: number } | null>(null);
+  const [flightPopoverData, setFlightPopoverData] = useState<{ id: string; flight_date: string; flight_time: string | null; departure_airport: string; arrival_airport: string; type: string; notes: string | null }[] | null>(null);
+  const flightPopoverRef = useRef<HTMLDivElement>(null);
 
   // Popover preview state
   const [popover, setPopover] = useState<{ entry: CalendarEntry; x: number; y: number } | null>(null);
-  const [popoverDetail, setPopoverDetail] = useState<{ pax: number; bookings: { id: string; number: string; pax: number }[] } | null>(null);
+  const [popoverDetail, setPopoverDetail] = useState<{ pax: number; bookings: { id: string; number: string; label: string; pax: number }[] } | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+
+  // Dayoff edit state
+  const [dayoffEditOpen, setDayoffEditOpen] = useState(false);
+  const [dayoffEditData, setDayoffEditData] = useState<{ id: string; guide_id: string; start_date: string; end_date: string } | null>(null);
+  const [dayoffEditSaving, setDayoffEditSaving] = useState(false);
 
   useEffect(() => {
     fetchData();
@@ -90,11 +101,14 @@ export default function CalendarPage() {
     supabase.from("tour_types").select("id, code, name").eq("active", true).order("code").then(({ data }) => setTourTypes(data || []));
   }, []);
 
-  // Close popover on outside click
+  // Close popovers on outside click
   useEffect(() => {
     function handleClick(e: MouseEvent) {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setPopover(null); setPopoverDetail(null);
+      }
+      if (flightPopoverRef.current && !flightPopoverRef.current.contains(e.target as Node)) {
+        setFlightPopover(null); setFlightPopoverData(null);
       }
     }
     document.addEventListener("mousedown", handleClick);
@@ -102,12 +116,18 @@ export default function CalendarPage() {
   }, []);
 
   async function fetchData() {
-    const startOfMonth = toDateStr(currentMonth);
-    const endOfMonth = toDateStr(new Date(
-      currentMonth.getFullYear(),
-      currentMonth.getMonth() + 1,
-      0
-    ));
+    // Compute the full visible grid range (including prev/next month overflow)
+    const year = currentMonth.getFullYear();
+    const month = currentMonth.getMonth();
+    const firstOfMonth = new Date(year, month, 1);
+    const lastOfMonth = new Date(year, month + 1, 0);
+    const gridStart = new Date(firstOfMonth);
+    gridStart.setDate(gridStart.getDate() - firstOfMonth.getDay());
+    const trailingDays = (6 - lastOfMonth.getDay());
+    const gridEnd = new Date(lastOfMonth);
+    gridEnd.setDate(gridEnd.getDate() + trailingDays);
+    const startOfMonth = toDateStr(gridStart);
+    const endOfMonth = toDateStr(gridEnd);
 
     const [bookingRes, groupRes, dayoffRes] = await Promise.all([
       supabase
@@ -164,17 +184,22 @@ export default function CalendarPage() {
 
     // Deduplicate: if booking has group_id, hide it (show group instead)
     const standaloneBookings = bookings.filter((b) => !b.group_id);
-    setEntries([...standaloneBookings, ...grps]);
+    const allEntries = [...standaloneBookings, ...grps];
+    // Sort by start_date ascending so later-starting events appear lower
+    allEntries.sort((a, b) => (a.start_date > b.start_date ? 1 : a.start_date < b.start_date ? -1 : 0));
+    setEntries(allEntries);
 
     // Fetch flights for all bookings to find extended stays
     const allBookingIds = bookings.map((b) => b.id);
     if (allBookingIds.length > 0) {
-      const { data: flightData } = await supabase
-        .from("flights")
-        .select("flight_date, type, booking_id")
-        .in("booking_id", allBookingIds);
+      const [{ data: flightData }, { data: guestData }] = await Promise.all([
+        supabase.from("flights").select("flight_date, type, booking_id").in("booking_id", allBookingIds),
+        supabase.from("guests").select("booking_id").in("booking_id", allBookingIds).eq("is_cancelled", false),
+      ]);
 
       if (flightData) {
+        const paxByBooking: Record<string, number> = {};
+        for (const g of guestData || []) paxByBooking[g.booking_id] = (paxByBooking[g.booking_id] || 0) + 1;
         const shadows: typeof flightShadows = [];
         for (const flight of flightData) {
           const bk = bookings.find((b) => b.id === flight.booking_id);
@@ -188,27 +213,19 @@ export default function CalendarPage() {
             : bk.end_date;
 
           if (flight.flight_date < effectiveStart || flight.flight_date > effectiveEnd) {
-            // Generate shadow dates between flight and range boundary
-            const flightD = new Date(flight.flight_date);
-            const boundaryD = flight.flight_date < effectiveStart
-              ? new Date(effectiveStart)
-              : new Date(effectiveEnd);
-            const startD = flightD < boundaryD ? flightD : boundaryD;
-            const endD = flightD > boundaryD ? flightD : boundaryD;
             const color = getEntryColor(bk.group_id
               ? grps.find((g) => g.id === bk.group_id) || bk
               : bk);
-            for (let d = new Date(startD); d <= endD; d.setDate(d.getDate() + 1)) {
-              const ds = toDateStr(d);
-              if (ds < effectiveStart || ds > effectiveEnd) {
-                shadows.push({
-                  date: ds,
-                  bookingNumber: bk.number,
-                  color,
-                  type: flight.type,
-                });
-              }
-            }
+            shadows.push({
+              date: flight.flight_date,
+              bookingId: bk.id,
+              bookingNumber: bk.number,
+              label: bk.representative_contact || bk.representative_name || bk.number,
+              pax: paxByBooking[bk.id] || 0,
+              color,
+              type: flight.type,
+              shadowType: flight.flight_date < effectiveStart ? "early" : "extended",
+            });
           }
         }
         setFlightShadows(shadows);
@@ -241,6 +258,16 @@ export default function CalendarPage() {
     return mainGuide?.guide?.calendar_color || "#6B7280";
   }
 
+  function getEntryBackground(entry: CalendarEntry) {
+    const guideColors = entry.guides
+      .filter((g) => g.role === "guide" && g.guide?.calendar_color)
+      .map((g) => g.guide.calendar_color);
+    if (guideColors.length >= 2) {
+      return `linear-gradient(to bottom, ${guideColors[0]} 50%, ${guideColors[1]} 50%)`;
+    }
+    return guideColors[0] || "#6B7280";
+  }
+
   function prevMonth() {
     setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1));
   }
@@ -253,15 +280,23 @@ export default function CalendarPage() {
     month: "long",
   });
 
-  // Build a calendar grid (Sun-Sat)
-  const firstDayOfWeek = daysInMonth[0]?.getDay() ?? 0;
-  const calendarCells: (Date | null)[] = [
-    ...Array(firstDayOfWeek).fill(null),
-    ...daysInMonth,
-  ];
-  while (calendarCells.length % 7 !== 0) {
-    calendarCells.push(null);
-  }
+  // Build a calendar grid (Sun-Sat) with prev/next month overflow
+  const calendarCells: Date[] = useMemo(() => {
+    const year = currentMonth.getFullYear();
+    const month = currentMonth.getMonth();
+    const firstOfMonth = new Date(year, month, 1);
+    const lastOfMonth = new Date(year, month + 1, 0);
+    const startDay = new Date(firstOfMonth);
+    startDay.setDate(startDay.getDate() - firstOfMonth.getDay());
+    const trailingDays = 6 - lastOfMonth.getDay();
+    const endDay = new Date(lastOfMonth);
+    endDay.setDate(endDay.getDate() + trailingDays);
+    const cells: Date[] = [];
+    for (let d = new Date(startDay); d <= endDay; d.setDate(d.getDate() + 1)) {
+      cells.push(new Date(d));
+    }
+    return cells;
+  }, [currentMonth]);
 
   function entriesOnDay(date: Date) {
     const d = toDateStr(date);
@@ -346,6 +381,43 @@ export default function CalendarPage() {
     setQuickAddSaving(false);
   }
 
+  // Dayoff edit / delete
+  async function handleDayoffUpdate() {
+    if (!dayoffEditData) return;
+    setDayoffEditSaving(true);
+    const { error } = await supabase.from("guide_dayoffs").update({
+      guide_id: dayoffEditData.guide_id,
+      start_date: dayoffEditData.start_date,
+      end_date: dayoffEditData.end_date,
+    }).eq("id", dayoffEditData.id);
+    if (error) toast.error(error.message);
+    else { toast.success("Day off updated"); setDayoffEditOpen(false); fetchData(); }
+    setDayoffEditSaving(false);
+  }
+
+  async function handleDayoffDelete() {
+    if (!dayoffEditData) return;
+    setDayoffEditSaving(true);
+    const { error } = await supabase.from("guide_dayoffs").delete().eq("id", dayoffEditData.id);
+    if (error) toast.error(error.message);
+    else { toast.success("Day off deleted"); setDayoffEditOpen(false); fetchData(); }
+    setDayoffEditSaving(false);
+  }
+
+  // Flight shadow popover click
+  async function handleFlightShadowClick(e: React.MouseEvent, shadow: typeof flightShadows[0]) {
+    e.stopPropagation();
+    const rect = (e.target as HTMLElement).getBoundingClientRect();
+    setFlightPopover({ bookingId: shadow.bookingId, label: shadow.label, bookingNumber: shadow.bookingNumber, x: rect.left, y: rect.bottom + 4 });
+    setFlightPopoverData(null);
+    const { data } = await supabase
+      .from("flights")
+      .select("id, flight_date, flight_time, departure_airport, arrival_airport, type, notes")
+      .eq("booking_id", shadow.bookingId)
+      .order("flight_date");
+    setFlightPopoverData(data || []);
+  }
+
   // Popover
   async function handleEntryClick(e: React.MouseEvent, entry: CalendarEntry) {
     e.preventDefault();
@@ -358,11 +430,12 @@ export default function CalendarPage() {
       // Fetch bookings in this group + their pax
       const { data: bkgs } = await supabase
         .from("bookings")
-        .select("id, booking_number, guests(id, is_cancelled)")
+        .select("id, booking_number, representative_name, representative_contact, guests(id, is_cancelled)")
         .eq("group_id", entry.id);
       const bookings = (bkgs || []).map((b: any) => ({
         id: b.id,
         number: b.booking_number,
+        label: b.representative_contact || b.representative_name || b.booking_number,
         pax: (b.guests || []).filter((g: any) => !g.is_cancelled).length,
       }));
       const pax = bookings.reduce((s: number, b: any) => s + b.pax, 0);
@@ -443,99 +516,132 @@ export default function CalendarPage() {
         {/* Day cells */}
         <div className="grid grid-cols-7" style={{ gridTemplateRows: `repeat(${Math.ceil(calendarCells.length / 7)}, 1fr)`, height: "calc(100% - 37px)" }}>
           {calendarCells.map((date, i) => {
-            const isToday = date && toDateStr(date) === today;
-            const dayEntries = date ? entriesOnDay(date) : [];
-            const dayShadows = date ? shadowsOnDay(date) : [];
+            const isCurrentMonth = date.getMonth() === currentMonth.getMonth();
+            const isToday = toDateStr(date) === today;
+            const dayEntries = entriesOnDay(date);
+            const dayShadows = shadowsOnDay(date);
             return (
               <div
                 key={i}
-                className={`border-b border-r border-[#e5e7eb] p-1 overflow-hidden ${
-                  date ? "bg-white cursor-pointer hover:bg-[#fafbfc]" : "bg-[#f9fafb]"
+                className={`relative border-b border-r border-[#e5e7eb] p-1 overflow-hidden cursor-pointer ${
+                  isCurrentMonth ? "bg-white hover:bg-[#fafbfc]" : "bg-[#f9fafb]"
                 } ${isToday ? "ring-2 ring-inset ring-[#83ccbb]/40" : ""}`}
-                onDoubleClick={() => date && openQuickAdd(date)}
+                onDoubleClick={() => openQuickAdd(date)}
               >
-                {date && (
-                  <>
-                    <div className={`mb-0.5 text-[11px] font-medium ${isToday ? "text-[#83ccbb]" : "text-[#9ca3af]"}`}>
-                      {date.getDate()}
-                    </div>
-                    {/* Guide day offs */}
-                    {dayoffs.filter((d) => d.start_date <= toDateStr(date) && d.end_date >= toDateStr(date)).map((d: any) => {
-                      const dateStr = toDateStr(date);
-                      const isStart = d.start_date === dateStr;
-                      const isEnd = d.end_date === dateStr;
-                      return (
-                        <div key={d.id}
-                          className={`mb-px flex items-center gap-1 py-[3px] text-[10px] font-medium bg-[#d1d5db] text-[#6b7280] ${
-                            isStart && isEnd ? "rounded-md px-1.5 mx-0.5"
-                            : isStart ? "rounded-l-md pl-1.5 pr-0"
-                            : isEnd ? "rounded-r-md pl-0 pr-1.5 mr-0.5"
-                            : "px-0"
-                          }`}
-                          style={{ marginLeft: isStart ? "2px" : "0", marginRight: isEnd ? "2px" : "0", borderRight: (isEnd && !isStart) ? "3px solid rgba(0,0,0,0.2)" : undefined }}
-                        >
-                          {isStart && <><span className="italic font-bold">zz</span><span className="truncate">{d.guides?.name} off</span></>}
-                        </div>
-                      );
-                    })}
-                    {/* Flight extended stay shadows */}
-                    {dayShadows.length > 0 && (
-                      <div className="space-y-px mb-px">
-                        {dayShadows.map((shadow, si) => (
-                          <div
-                            key={`shadow-${si}`}
-                            className="flex items-center truncate rounded-md px-1 py-[2px] text-[9px] font-medium border border-dashed"
-                            style={{
-                              backgroundColor: `${shadow.color}15`,
-                              borderColor: `${shadow.color}60`,
-                              color: shadow.color,
-                            }}
-                            title={`${shadow.bookingNumber} - Extended stay (${shadow.type})`}
-                          >
-                            ✈ {shadow.bookingNumber}
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                <>
+                  <div className={`mb-0.5 text-[11px] font-medium ${isToday ? "text-[#83ccbb]" : isCurrentMonth ? "text-[#9ca3af]" : "text-[#d1d5db]"}`}>
+                    {date.getDate()}
+                  </div>
                     <div className="space-y-px">
                       {dayEntries.map((entry) => {
                         const color = getEntryColor(entry);
+                        const background = getEntryBackground(entry);
                         const isStart = isStartDay(entry, date);
                         const isEnd = isEndDay(entry, date);
                         return (
-                          <div
-                            key={entry.id}
-                            onClick={(e) => handleEntryClick(e, entry)}
-                            className={`flex items-center truncate py-[3px] text-[10px] font-medium text-white transition-opacity hover:opacity-90 cursor-pointer ${
-                              isStart && isEnd
-                                ? "rounded-md px-1.5 mx-0.5"
-                                : isStart
-                                ? "rounded-l-md pl-1.5 pr-0"
-                                : isEnd
-                                ? "rounded-r-md pl-0 pr-1.5 mr-0.5"
-                                : "px-0"
-                            }`}
-                            style={{
-                              backgroundColor: color,
-                              marginLeft: isStart ? "2px" : "0",
-                              marginRight: isEnd ? "2px" : "0",
-                              borderRight: (isEnd && !isStart) ? "3px solid rgba(255,255,255,0.6)" : undefined,
-                            }}
-                            title={`${entry.number} - ${entry.tour_type?.name || ""}`}
-                          >
-                            {isStart && (
-                              <span className="truncate">
-                                {entry.type === "group" ? "★ " : ""}
-                                {entry.is_custom ? "♥ " : ""}
-                                {entry.number}
-                              </span>
+                          <div key={entry.id} className="relative">
+                            <div
+                              onClick={(e) => handleEntryClick(e, entry)}
+                              className={`flex items-center truncate py-[3px] text-[10px] font-medium text-white transition-opacity hover:opacity-90 cursor-pointer ${
+                                isStart && isEnd
+                                  ? "rounded-md px-1.5 mx-0.5"
+                                  : isStart
+                                  ? "rounded-l-md pl-1.5 pr-0"
+                                  : isEnd
+                                  ? "rounded-r-md pl-0 pr-0 mr-0.5"
+                                  : "px-0"
+                              }`}
+                              style={{
+                                background,
+                                marginLeft: isStart ? "2px" : "0",
+                                marginRight: isEnd ? "2px" : "0",
+                              }}
+                              title={`${entry.number} - ${entry.tour_type?.name || ""}`}
+                            >
+                              {isStart && (
+                                <span className="truncate">
+                                  {entry.type === "group" ? "★ " : ""}
+                                  {entry.is_custom ? "♥ " : ""}
+                                  {entry.number}
+                                </span>
+                              )}
+                            </div>
+                            {isEnd && !isStart && (
+                              <div style={{
+                                position: "absolute",
+                                right: "2px",
+                                top: "-6px",
+                                bottom: "-6px",
+                                width: "4px",
+                                backgroundColor: color,
+                                borderRadius: "2px",
+                              }} />
                             )}
                           </div>
                         );
                       })}
                     </div>
-                  </>
-                )}
+                    {/* Flight extended stay shadows */}
+                    {dayShadows.length > 0 && (
+                      <div className="space-y-px mt-px">
+                        {dayShadows.map((shadow, si) => (
+                          <div
+                            key={`shadow-${si}`}
+                            className="flex items-center truncate px-1 py-[4px] text-[11px] font-medium cursor-pointer hover:opacity-70"
+                            style={{
+                              color: shadow.color,
+                            }}
+                            title={`${shadow.bookingNumber} - ${shadow.shadowType === "early" ? "Early arrival" : "Extended stay"} (${shadow.type})`}
+                            onClick={(e) => handleFlightShadowClick(e, shadow)}
+                          >
+                            ✈ {shadow.label}{shadow.pax > 0 ? ` ×${shadow.pax}` : ""}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {/* Guide day offs — pinned to bottom */}
+                    <div className="absolute bottom-0 left-0 right-0">
+                    {dayoffs.filter((d) => d.start_date <= toDateStr(date) && d.end_date >= toDateStr(date)).map((d: any) => {
+                      const dateStr = toDateStr(date);
+                      const isStart = d.start_date === dateStr;
+                      const isEnd = d.end_date === dateStr;
+                      return (
+                        <div key={d.id} className="relative">
+                          <div
+                            className={`flex items-center gap-1 py-[3px] text-[10px] font-medium bg-[#d1d5db] text-[#6b7280] cursor-pointer hover:bg-[#c4c9d1] transition-colors ${
+                              isStart && isEnd ? "rounded-md px-1.5 mx-0.5"
+                              : isStart ? "rounded-l-md pl-1.5 pr-0"
+                              : isEnd ? "rounded-r-md pl-0 pr-0 mr-0.5"
+                              : "px-0"
+                            }`}
+                            style={{
+                              marginLeft: isStart ? "2px" : "0",
+                              marginRight: isEnd ? "2px" : "0",
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDayoffEditData({ id: d.id, guide_id: d.guide_id, start_date: d.start_date, end_date: d.end_date });
+                              setDayoffEditOpen(true);
+                            }}
+                          >
+                            {isStart && <><span className="italic font-bold">zz</span><span className="truncate">{d.guides?.name} off</span></>}
+                          </div>
+                          {isEnd && !isStart && (
+                            <div style={{
+                              position: "absolute",
+                              right: "2px",
+                              top: "-6px",
+                              bottom: "-6px",
+                              width: "4px",
+                              backgroundColor: "#9ca3af",
+                              borderRadius: "2px",
+                            }} />
+                          )}
+                        </div>
+                      );
+                    })}
+                    </div>
+                </>
               </div>
             );
           })}
@@ -555,19 +661,84 @@ export default function CalendarPage() {
         <span className="text-xs text-[#9ca3af]">Double-click date to quick-add</span>
       </div>
 
+      {/* Flight Shadow Popover */}
+      {flightPopover && (
+        <div
+          ref={flightPopoverRef}
+          className="fixed z-50 w-80 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
+          style={{
+            left: Math.min(flightPopover.x, window.innerWidth - 330),
+            ...(flightPopover.y > window.innerHeight * 0.6
+              ? { bottom: window.innerHeight - flightPopover.y + 8 }
+              : { top: flightPopover.y }),
+          }}
+        >
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold text-[#111827]">{flightPopover.label}</span>
+              <span className="rounded-full bg-[#f3f4f6] px-2.5 py-0.5 text-xs text-[#6b7280]">✈ Extended Stay</span>
+            </div>
+            <div className="text-xs text-[#9ca3af]">{flightPopover.bookingNumber}</div>
+            {flightPopoverData === null ? (
+              <div className="text-[11px] text-[#9ca3af]">Loading...</div>
+            ) : flightPopoverData.length === 0 ? (
+              <div className="text-[11px] text-[#9ca3af]">No flights found.</div>
+            ) : (
+              <div className="space-y-1.5 rounded-lg bg-[#f9fafb] px-3 py-2">
+                {flightPopoverData.map((f) => (
+                  <div key={f.id} className="space-y-0.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-[#111827]">{f.type === "arrival" ? "✈ Arrival" : "✈ Departure"}</span>
+                      <span className="text-[#6b7280]">{f.flight_date}{f.flight_time ? ` ${f.flight_time}` : ""}</span>
+                    </div>
+                    <div className="text-[11px] text-[#6b7280]">{f.departure_airport} → {f.arrival_airport}</div>
+                    {f.notes && <div className="text-[10px] text-[#9ca3af]">{f.notes}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-2 pt-1">
+              <a
+                href={`/bookings/${flightPopover.bookingId}`}
+                className="rounded-md bg-[#74a2b4] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#628d9e]"
+              >
+                Open Booking
+              </a>
+              <button
+                onClick={() => { setFlightPopover(null); setFlightPopoverData(null); }}
+                className="rounded-md border border-[#e5e7eb] px-3 py-1.5 text-xs text-[#6b7280] hover:bg-[#f3f4f6]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Popover Preview */}
       {popover && (
         <div
           ref={popoverRef}
           className="fixed z-50 w-72 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
-          style={{ left: Math.min(popover.x, window.innerWidth - 300), top: Math.min(popover.y, window.innerHeight - 200) }}
+          style={{
+            left: Math.min(popover.x, window.innerWidth - 300),
+            ...(popover.y > window.innerHeight * 0.6
+              ? { bottom: window.innerHeight - popover.y + 8 }
+              : { top: popover.y }),
+          }}
         >
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold text-[#111827]">{popover.entry.number}</span>
-              <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${popover.entry.type === "group" ? "bg-[#74a2b4]/20 text-[#74a2b4]" : "bg-[#f3f4f6] text-[#6b7280]"}`}>
-                {popover.entry.type === "group" ? "★ Group" : "Booking"}
-              </span>
+              {popover.entry.is_custom ? (
+                <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-600">
+                  ♥ Private
+                </span>
+              ) : (
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${popover.entry.type === "group" ? "bg-[#74a2b4]/20 text-[#74a2b4]" : "bg-[#f3f4f6] text-[#6b7280]"}`}>
+                  {popover.entry.type === "group" ? "★ Group" : "Booking"}
+                </span>
+              )}
             </div>
             {popover.entry.tour_type && (
               <div className="text-xs text-[#6b7280]">
@@ -601,7 +772,7 @@ export default function CalendarPage() {
                   <div className="space-y-0.5">
                     {popoverDetail.bookings.map((b) => (
                       <div key={b.id} className="flex items-center justify-between text-[11px] text-[#6b7280]">
-                        <a href={`/bookings/${b.id}`} className="hover:text-[#74a2b4] hover:underline">{b.number}</a>
+                        <a href={`/bookings/${b.id}`} className="hover:text-[#74a2b4] hover:underline" title={b.number}>{b.label}</a>
                         <span>{b.pax} pax</span>
                       </div>
                     ))}
@@ -610,11 +781,6 @@ export default function CalendarPage() {
               </div>
             ) : (
               <div className="text-[11px] text-[#9ca3af]">Loading...</div>
-            )}
-            {popover.entry.is_custom && (
-              <div className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-600">
-                ♥ Custom / Private Group
-              </div>
             )}
             <div className="flex gap-2 pt-1">
               <a
@@ -633,6 +799,68 @@ export default function CalendarPage() {
           </div>
         </div>
       )}
+
+      {/* Dayoff Edit Dialog */}
+      <Dialog open={dayoffEditOpen} onOpenChange={setDayoffEditOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit Guide Day Off</DialogTitle>
+          </DialogHeader>
+          {dayoffEditData && (
+            <div className="space-y-3 py-2">
+              <div className="space-y-1.5">
+                <Label>Guide *</Label>
+                <Select value={dayoffEditData.guide_id} onValueChange={(v) => setDayoffEditData((p) => p ? { ...p, guide_id: v } : p)}>
+                  <SelectTrigger>
+                    <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                      {dayoffEditData.guide_id && guides.length > 0
+                        ? (() => { const g = guides.find((x) => x.id === dayoffEditData.guide_id); return g ? <span className="flex items-center gap-2"><span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: g.calendar_color }} />{g.name}</span> : null; })()
+                        : <span className="text-muted-foreground">Select guide...</span>}
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {guides.map((g) => (
+                      <SelectItem key={g.id} value={g.id}>
+                        <span className="flex items-center gap-2">
+                          <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: g.calendar_color }} />
+                          {g.name}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Start Date *</Label>
+                  <DatePicker value={dayoffEditData.start_date} onChange={(v) => setDayoffEditData((p) => p ? { ...p, start_date: v } : p)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>End Date *</Label>
+                  <DatePicker value={dayoffEditData.end_date} onChange={(v) => setDayoffEditData((p) => p ? { ...p, end_date: v } : p)} />
+                </div>
+              </div>
+            </div>
+          )}
+          <DialogFooter className="flex justify-between gap-2">
+            <button
+              onClick={handleDayoffDelete}
+              disabled={dayoffEditSaving}
+              className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-100 disabled:opacity-50"
+            >
+              Delete
+            </button>
+            <div className="flex gap-2">
+              <button onClick={() => setDayoffEditOpen(false)} className="rounded-md border border-[#e5e7eb] px-4 py-2 text-sm hover:bg-[#f3f4f6]">
+                Cancel
+              </button>
+              <button onClick={handleDayoffUpdate} disabled={dayoffEditSaving} className="rounded-md bg-[#74a2b4] px-4 py-2 text-sm font-medium text-white hover:bg-[#628d9e] disabled:opacity-50">
+                {dayoffEditSaving ? "Saving..." : "Save"}
+              </button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Quick Add Dialog */}
       <Dialog open={quickAddOpen} onOpenChange={setQuickAddOpen}>
@@ -655,11 +883,11 @@ export default function CalendarPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Start Date *</Label>
-                <Input type="date" value={quickAddForm.start_date} onChange={(e) => setQuickAddForm((p) => ({ ...p, start_date: e.target.value }))} />
+                <DatePicker value={quickAddForm.start_date} onChange={(v) => setQuickAddForm((p) => ({ ...p, start_date: v }))} />
               </div>
               <div className="space-y-1.5">
                 <Label>End Date *</Label>
-                <Input type="date" value={quickAddForm.end_date} onChange={(e) => setQuickAddForm((p) => ({ ...p, end_date: e.target.value }))} />
+                <DatePicker value={quickAddForm.end_date} onChange={(v) => setQuickAddForm((p) => ({ ...p, end_date: v }))} />
               </div>
             </div>
             {quickAddType === "dayoff" ? (

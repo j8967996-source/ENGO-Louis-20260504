@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { Trash2, Pencil } from "lucide-react";
+import { Trash2, Pencil, GripVertical } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +36,8 @@ interface TourType {
   code: string;
   name: string;
   description: string | null;
+  duration_days: number | null;
+  duration_nights: number | null;
   active: boolean;
 }
 
@@ -45,6 +47,7 @@ interface ServiceItem {
   name: string;
   unit_type: string;
   category: string | null;
+  subcategory: string | null;
 }
 
 interface TemplateRow {
@@ -70,6 +73,9 @@ export default function TourTypesPage() {
   const [serviceItems, setServiceItems] = useState<ServiceItem[]>([]);
   const [templateRows, setTemplateRows] = useState<TemplateRow[]>([]);
   const [templateLoading, setTemplateLoading] = useState(false);
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [editingTemplateDay, setEditingTemplateDay] = useState("");
+  const [editingTemplateQty, setEditingTemplateQty] = useState("");
   const [newRow, setNewRow] = useState({
     service_item_id: "",
     day_number: "",
@@ -86,7 +92,7 @@ export default function TourTypesPage() {
       .select("*")
       .order("code", { ascending: true });
     if (error) toast.error("Failed to load data");
-    else setRows((data as TourType[]) || []);
+    else setRows(((data as TourType[]) || []).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })));
     setLoading(false);
   }, []);
 
@@ -94,7 +100,7 @@ export default function TourTypesPage() {
     setTemplateLoading(true);
     const { data, error } = await supabase
       .from("tour_type_templates")
-      .select("*, service_items(id, code, name, unit_type)")
+      .select("*, service_items(id, code, name, unit_type, category)")
       .eq("tour_type_id", tourTypeId)
       .order("sort_order")
       .order("day_number");
@@ -108,7 +114,7 @@ export default function TourTypesPage() {
   useEffect(() => {
     supabase
       .from("service_items")
-      .select("id, code, name, unit_type, category")
+      .select("id, code, name, unit_type, category, subcategory")
       .eq("active", true)
       .order("category").order("code")
       .then(({ data }) => setServiceItems(data || []));
@@ -187,6 +193,49 @@ export default function TourTypesPage() {
     }
   }
 
+  async function applyTemplateToBookings() {
+    if (!editing?.id) return;
+    if (!confirm(`Apply current templates to ALL existing bookings with this tour type?\n\nThis will replace template items (is_template_item = true) in those bookings. Custom items will not be affected.`)) return;
+
+    // Fetch all bookings with this tour type
+    const { data: bookings } = await supabase
+      .from("bookings").select("id, start_date").eq("tour_type_id", editing.id);
+    if (!bookings || bookings.length === 0) { toast.info("No bookings found for this tour type"); return; }
+
+    // Fetch current templates
+    const { data: templates } = await supabase
+      .from("tour_type_templates")
+      .select("*, service_items(id, unit_type)")
+      .eq("tour_type_id", editing.id)
+      .order("sort_order").order("day_number");
+    if (!templates || templates.length === 0) { toast.error("No templates defined"); return; }
+
+    let updated = 0;
+    for (const booking of bookings) {
+      // Fetch guest count
+      const { data: guests } = await supabase
+        .from("guests").select("id").eq("booking_id", booking.id).eq("is_cancelled", false);
+      const paxCount = guests?.length || 1;
+
+      // Delete existing template items
+      await supabase.from("order_items").delete()
+        .eq("booking_id", booking.id).eq("is_template_item", true);
+
+      // Re-insert from template
+      const [sy, sm, sd] = booking.start_date.split("-").map(Number);
+      const rows = templates.map((t: any) => {
+        const itemDate = new Date(sy, sm - 1, sd);
+        if (t.day_number) itemDate.setDate(itemDate.getDate() + t.day_number - 1);
+        const dateStr = itemDate.toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
+        const qty = t.service_items?.unit_type === "pax" ? t.quantity_ratio * paxCount : t.quantity_ratio;
+        return { booking_id: booking.id, service_item_id: t.service_item_id, service_date: dateStr, quantity: qty, unit_price: 0, total_price: 0, is_template_item: true };
+      });
+      await supabase.from("order_items").insert(rows);
+      updated++;
+    }
+    toast.success(`Updated ${updated} bookings`);
+  }
+
   async function deleteTemplate(id: string) {
     const { error } = await supabase.from("tour_type_templates").delete().eq("id", id);
     if (error) toast.error(error.message);
@@ -246,6 +295,7 @@ export default function TourTypesPage() {
             <TableRow>
               <TableHead>Code</TableHead>
               <TableHead>Name</TableHead>
+              <TableHead>Duration</TableHead>
               <TableHead>Description</TableHead>
               <TableHead className="w-[120px]">Status</TableHead>
               <TableHead className="w-[80px]" />
@@ -264,6 +314,9 @@ export default function TourTypesPage() {
               <TableRow key={row.id}>
                 <TableCell>{row.code}</TableCell>
                 <TableCell>{row.name}</TableCell>
+                <TableCell className="text-sm text-muted-foreground">
+                  {row.duration_days ? `${row.duration_days}D ${row.duration_nights ?? ""}N` : "-"}
+                </TableCell>
                 <TableCell className="text-muted-foreground">{row.description || "-"}</TableCell>
                 <TableCell>
                   <Badge
@@ -321,6 +374,26 @@ export default function TourTypesPage() {
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Duration (Days)</Label>
+                  <Input
+                    type="number" min={1}
+                    value={editing.duration_days ?? ""}
+                    placeholder="e.g. 3"
+                    onChange={(e) => setEditing((p) => p ? { ...p, duration_days: e.target.value ? parseInt(e.target.value) : null } : p)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Duration (Nights)</Label>
+                  <Input
+                    type="number" min={0}
+                    value={editing.duration_nights ?? ""}
+                    placeholder="e.g. 2"
+                    onChange={(e) => setEditing((p) => p ? { ...p, duration_nights: e.target.value ? parseInt(e.target.value) : null } : p)}
+                  />
+                </div>
+              </div>
               <div className="space-y-2">
                 <Label>Description</Label>
                 <Textarea
@@ -333,9 +406,51 @@ export default function TourTypesPage() {
               {/* Templates section — only when editing existing */}
               {isEditing && (
                 <div className="space-y-3 pt-2">
-                  <div className="flex items-center gap-2">
-                    <Label className="text-sm font-semibold">Service Templates</Label>
-                    {templateLoading && <span className="text-xs text-muted-foreground">Loading...</span>}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Label className="text-sm font-semibold">Service Templates</Label>
+                      {templateLoading && <span className="text-xs text-muted-foreground">Loading...</span>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                    {templateRows.length === 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-muted-foreground">Copy from:</span>
+                        <select
+                          className="h-7 rounded-md border border-[#e5e7eb] bg-white px-2 text-xs text-[#374151] focus:outline-none"
+                          defaultValue=""
+                          onChange={async (e) => {
+                            const sourceId = e.target.value;
+                            if (!sourceId || !editing?.id) return;
+                            const { data: sourceTpls } = await supabase
+                              .from("tour_type_templates")
+                              .select("service_item_id, day_number, quantity_ratio, sort_order")
+                              .eq("tour_type_id", sourceId)
+                              .order("sort_order").order("day_number");
+                            if (!sourceTpls || sourceTpls.length === 0) { toast.info("No templates in source"); return; }
+                            const rows = sourceTpls.map((t: any) => ({ ...t, tour_type_id: editing.id }));
+                            const { error } = await supabase.from("tour_type_templates").upsert(rows, { onConflict: "tour_type_id,service_item_id,day_number", ignoreDuplicates: true });
+                            if (error) toast.error(error.message);
+                            else { toast.success(`Copied ${rows.length} templates`); fetchTemplates(editing.id!); }
+                            e.target.value = "";
+                          }}
+                        >
+                          <option value="">Select tour type...</option>
+                          {rows.filter(r => r.id !== editing?.id).map(r => (
+                            <option key={r.id} value={r.id}>{r.code} - {r.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {templateRows.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={applyTemplateToBookings}
+                        className="rounded-md border border-[#74a2b4] px-3 py-1 text-xs font-medium text-[#74a2b4] hover:bg-[#74a2b4]/10"
+                      >
+                        ↓ Apply to existing bookings
+                      </button>
+                    )}
+                    </div>
                   </div>
 
                   {/* Grouped by Day */}
@@ -384,40 +499,68 @@ export default function TourTypesPage() {
                                   return (
                                     <div key={r.id + dayKey} className="flex items-center gap-2 px-3 py-2 text-muted-foreground">
                                       <span className="flex-1 text-sm">
-                                        {r.service_items?.code} - {r.service_items?.name}
+                                        {r.service_items?.name}
                                         <span className="ml-1.5 text-xs">({r.service_items?.unit_type})</span>
                                         <span className="ml-1.5 text-xs">(cont.)</span>
                                       </span>
                                     </div>
                                   );
                                 }
+                                const isEditingThis = editingTemplateId === r.id;
                                 return (
-                                  <div key={r.id} className="flex items-center gap-2 px-3 py-2 hover:bg-muted/20 group">
+                                  <div key={r.id}
+                                    draggable
+                                    onDragStart={() => { dragItem.current = r.id; }}
+                                    onDragEnter={() => { dragOverItem.current = r.id; }}
+                                    onDragOver={(e) => e.preventDefault()}
+                                    onDrop={() => handleDrop(dragOverItem.current!)}
+                                    onDragEnd={() => handleDrop(dragOverItem.current!)}
+                                    className="flex items-center gap-2 px-3 py-2 hover:bg-muted/20 group cursor-grab active:cursor-grabbing active:bg-blue-50/50">
+                                    <GripVertical className="h-3.5 w-3.5 shrink-0 text-[#d1d5db] group-hover:text-[#9ca3af]" />
                                     <span className="flex-1 text-sm">
-                                      {r.service_items?.code} - {r.service_items?.name}
+                                      {r.service_items?.category && (
+                                        <span className="mr-1.5 text-[10px] font-medium uppercase tracking-wide text-[#9ca3af]">{r.service_items.category} ·</span>
+                                      )}
+                                      {r.service_items?.name}
                                       <span className="ml-1.5 text-xs text-muted-foreground">({r.service_items?.unit_type})</span>
                                       {r.service_items?.unit_type === "day" && r.quantity_ratio > 1 && (
                                         <span className="ml-1.5 text-xs text-[#74a2b4]">Day {r.day_number}–{r.day_number! + r.quantity_ratio - 1}</span>
                                       )}
                                     </span>
-                                    <span className="text-xs text-muted-foreground">Sort</span>
-                                    <Input
-                                      type="number"
-                                      className="h-6 w-12 text-xs px-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                      defaultValue={r.sort_order}
-                                      onBlur={async (e) => {
-                                        const val = parseInt(e.target.value) || 0;
-                                        await supabase.from("tour_type_templates").update({ sort_order: val }).eq("id", r.id);
-                                        if (editing?.id) fetchTemplates(editing.id);
-                                      }}
-                                    />
-                                    <Button
-                                      variant="ghost" size="sm"
-                                      className="h-6 w-6 p-0 text-red-400 hover:text-red-600 hover:bg-red-50 opacity-0 group-hover:opacity-100"
-                                      onClick={() => deleteTemplate(r.id)}
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                    </Button>
+                                    {isEditingThis ? (
+                                      <div className="flex items-center gap-1">
+                                        <span className="text-xs text-muted-foreground">Day</span>
+                                        <Input type="number" min={1} className="h-6 w-12 text-xs px-1" value={editingTemplateDay}
+                                          onChange={(e) => setEditingTemplateDay(e.target.value)} />
+                                        <span className="text-xs text-muted-foreground">Qty</span>
+                                        <Input type="number" min={1} step={1} className="h-6 w-12 text-xs px-1" value={editingTemplateQty}
+                                          onChange={(e) => setEditingTemplateQty(e.target.value)} />
+                                        <Button size="sm" className="h-6 px-2 text-xs" onClick={async () => {
+                                          await supabase.from("tour_type_templates").update({
+                                            day_number: editingTemplateDay ? parseInt(editingTemplateDay) : null,
+                                            quantity_ratio: parseFloat(editingTemplateQty) || 1,
+                                          }).eq("id", r.id);
+                                          setEditingTemplateId(null);
+                                          if (editing?.id) fetchTemplates(editing.id);
+                                        }}>Save</Button>
+                                        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setEditingTemplateId(null)}>✕</Button>
+                                      </div>
+                                    ) : (
+                                      <Button variant="ghost" size="sm"
+                                        className="h-6 w-6 p-0 text-[#9ca3af] hover:text-[#374151] opacity-0 group-hover:opacity-100"
+                                        onClick={() => { setEditingTemplateId(r.id); setEditingTemplateDay(String(r.day_number ?? "")); setEditingTemplateQty(String(r.quantity_ratio)); }}
+                                      >
+                                        <Pencil className="h-3 w-3" />
+                                      </Button>
+                                    )}
+                                    {!isEditingThis && (
+                                      <Button variant="ghost" size="sm"
+                                        className="h-6 w-6 p-0 text-red-400 hover:text-red-600 hover:bg-red-50 opacity-0 group-hover:opacity-100"
+                                        onClick={() => deleteTemplate(r.id)}
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </Button>
+                                    )}
                                   </div>
                                 );
                               })}
@@ -436,7 +579,7 @@ export default function TourTypesPage() {
                       <SelectTrigger className="h-7 text-xs flex-1">
                         <span data-slot="select-value" className="flex flex-1 text-left text-xs">
                           {newRow.service_item_id && serviceItems.length > 0
-                            ? (() => { const s = serviceItems.find(x => x.id === newRow.service_item_id); return s ? `${s.code} - ${s.name}` : null; })()
+                            ? (() => { const s = serviceItems.find(x => x.id === newRow.service_item_id); return s ? s.name : null; })()
                             : <span className="text-muted-foreground">{serviceItems.length > 0 ? "Select service..." : "Loading..."}</span>}
                         </span>
                       </SelectTrigger>
@@ -453,7 +596,7 @@ export default function TourTypesPage() {
                             <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground bg-muted/50">{cat}</div>
                             {items.map((s) => (
                               <SelectItem key={s.id} value={s.id}>
-                                {s.code} - {s.name} <span className="text-muted-foreground">({s.unit_type})</span>
+                                {s.name} <span className="text-muted-foreground">({s.unit_type})</span>
                               </SelectItem>
                             ))}
                           </div>
@@ -472,7 +615,7 @@ export default function TourTypesPage() {
                     <div className="flex items-center gap-1">
                       <span className="text-xs text-muted-foreground">Qty</span>
                       <Input
-                        type="number" step="0.1" min={0.1}
+                        type="number" step="1" min={1}
                         className="h-7 text-xs w-14"
                         value={newRow.quantity_ratio}
                         onChange={(e) => setNewRow((p) => ({ ...p, quantity_ratio: e.target.value }))}

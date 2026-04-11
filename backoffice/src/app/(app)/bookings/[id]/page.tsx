@@ -2,11 +2,17 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Trash2 } from "lucide-react";
+import { Trash2, ChevronDown, ClipboardList, Receipt, FileText, CalendarCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -75,6 +81,13 @@ export default function BookingDetailPage() {
     setLoading(false);
   }
 
+  async function handleStatusChange(newStatus: string) {
+    if (!booking) return;
+    const { error } = await supabase.from("bookings").update({ status: newStatus }).eq("id", id);
+    if (error) toast.error(error.message);
+    else setBooking({ ...booking, status: newStatus });
+  }
+
   async function handleDelete() {
     setDeleting(true);
     const { error } = await supabase.from("bookings").delete().eq("id", id);
@@ -103,21 +116,71 @@ export default function BookingDetailPage() {
           <h1 className="text-lg font-semibold text-[#111827]">
             {isNew ? "New Booking" : booking?.booking_number}
           </h1>
-          {booking && (
-            <Badge variant={booking.status === "open" ? "default" : "secondary"}>
-              {booking.status}
-            </Badge>
-          )}
+          {booking && (() => {
+            const today = new Date().toISOString().slice(0, 10);
+            const isManual = booking.status === "completed" || booking.status === "cancelled";
+            const displayStatus = isManual
+              ? booking.status
+              : today >= booking.start_date ? "ongoing" : "open";
+            const badgeClass =
+              displayStatus === "completed" ? "bg-green-100 text-green-700 hover:bg-green-200 border-transparent" :
+              displayStatus === "cancelled"  ? "bg-red-100 text-red-600 hover:bg-red-200 border-transparent" :
+              displayStatus === "ongoing"    ? "bg-amber-100 text-amber-700 hover:bg-amber-200 border-transparent" :
+              "bg-[#74a2b4] text-white hover:bg-[#628d9e] border-transparent";
+            return (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button className="flex items-center gap-1 rounded-full focus:outline-none">
+                    <Badge variant="secondary" className={badgeClass}>
+                      {displayStatus}
+                      <ChevronDown className="ml-1 h-3 w-3 opacity-60" />
+                    </Badge>
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-40">
+                  <DropdownMenuItem onClick={() => handleStatusChange("completed")} className={booking.status === "completed" ? "font-semibold" : ""}>
+                    ✓ completed
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => handleStatusChange("cancelled")} className={booking.status === "cancelled" ? "font-semibold" : "text-red-500"}>
+                    ✕ cancelled
+                  </DropdownMenuItem>
+                  {isManual && (
+                    <DropdownMenuItem onClick={() => handleStatusChange("open")} className="text-[#6b7280]">
+                      ↩ revert to auto
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            );
+          })()}
         </div>
         {!isNew && booking && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-red-400 hover:text-red-600 hover:bg-red-50"
-            onClick={() => setDeleteOpen(true)}
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          <div className="flex items-center gap-2">
+            <a
+              href={`/api/pdf/${booking.id}?type=invoice`}
+              target="_blank"
+              className="flex items-center gap-1.5 rounded-md border border-[#e5e7eb] px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6] transition-colors"
+            >
+              <FileText className="h-3.5 w-3.5 text-[#74a2b4]" />
+              Invoice
+            </a>
+            <a
+              href={`/api/pdf/${booking.id}?type=confirmation`}
+              target="_blank"
+              className="flex items-center gap-1.5 rounded-md border border-[#e5e7eb] px-3 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#f3f4f6] transition-colors"
+            >
+              <CalendarCheck className="h-3.5 w-3.5 text-[#74a2b4]" />
+              Confirmation
+            </a>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-red-400 hover:text-red-600 hover:bg-red-50"
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
         )}
       </div>
 
@@ -156,8 +219,12 @@ export default function BookingDetailPage() {
       {!isNew && booking && (
         <Tabs defaultValue="orders" className="space-y-4">
           <TabsList>
-            <TabsTrigger value="orders">Orders</TabsTrigger>
-            <TabsTrigger value="folio">Folio</TabsTrigger>
+            <TabsTrigger value="orders" className="flex items-center gap-1.5">
+              <ClipboardList className="h-3.5 w-3.5" />Orders
+            </TabsTrigger>
+            <TabsTrigger value="folio" className="flex items-center gap-1.5">
+              <Receipt className="h-3.5 w-3.5" />Folio
+            </TabsTrigger>
           </TabsList>
           <TabsContent value="orders">
             <OrdersTab booking={booking} onRefresh={fetchBooking} />

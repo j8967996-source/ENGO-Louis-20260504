@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Trash2 } from "lucide-react";
+import { Trash2, Users, CalendarDays } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger,
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -31,16 +31,27 @@ interface GroupData {
   group_guides: { id: string; guide_id: string; role: string; guides: { id: string; name: string; calendar_color: string } }[];
 }
 
+interface GuestRow {
+  id: string;
+  name_en: string;
+  name_zh: string | null;
+  age: number | null;
+  birthday: string | null;
+}
+
 interface BookingSummary {
   id: string;
   booking_number: string;
   representative_name: string;
+  representative_contact: string | null;
   special_notes: string | null;
   start_date: string;
   end_date: string;
+  is_custom: boolean;
   guest_count: number;
   balance: number;
   flights: { type: string; flight_date: string; flight_time: string | null; departure_airport: string; arrival_airport: string }[];
+  guests: GuestRow[];
 }
 
 interface TourType { id: string; code: string; name: string; }
@@ -62,6 +73,13 @@ export default function GroupDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  // Quick payment
+  const [paymentTarget, setPaymentTarget] = useState<BookingSummary | null>(null);
+  const [paymentTxCodes, setPaymentTxCodes] = useState<{ id: string; code: string; name: string }[]>([]);
+  const [paymentForm, setPaymentForm] = useState({ transaction_code_id: "", amount: "", reference_number: "", description: "" });
+  const [paymentSaving, setPaymentSaving] = useState(false);
+  const [paymentKey, setPaymentKey] = useState(0);
+
   const [optionsLoaded, setOptionsLoaded] = useState(false);
   const [form, setForm] = useState({
     start_date: "", end_date: "", tour_type_id: "", notes: "",
@@ -73,13 +91,42 @@ export default function GroupDetailPage() {
     Promise.all([
       supabase.from("tour_types").select("id, code, name").eq("active", true).order("code"),
       supabase.from("guides").select("id, name, role, calendar_color").eq("active", true).order("name"),
-    ]).then(([ttRes, gRes]) => {
+      supabase.from("transaction_codes").select("id, code, name, type").eq("active", true).eq("type", "payment").order("code"),
+    ]).then(([ttRes, gRes, txRes]) => {
       setTourTypes(ttRes.data || []);
       setGuides(gRes.data || []);
+      setPaymentTxCodes(txRes.data || []);
       setOptionsLoaded(true);
     });
     if (!isNew) fetchGroup();
   }, [id]);
+
+  function openQuickPayment(b: BookingSummary) {
+    setPaymentTarget(b);
+    setPaymentForm({ transaction_code_id: "", amount: String(b.balance), reference_number: "", description: "" });
+    setPaymentKey((k) => k + 1);
+  }
+
+  async function handleQuickPayment() {
+    if (!paymentTarget) return;
+    const amt = parseFloat(paymentForm.amount);
+    if (!amt || amt <= 0) { toast.error("Invalid amount"); return; }
+    if (!paymentForm.transaction_code_id) { toast.error("Please select payment method"); return; }
+    setPaymentSaving(true);
+    const { error } = await supabase.from("folio_lines").insert({
+      booking_id: paymentTarget.id,
+      type: "payment",
+      amount: amt,
+      status: "posted",
+      posted_at: new Date().toISOString(),
+      transaction_code_id: paymentForm.transaction_code_id,
+      reference_number: paymentForm.reference_number || null,
+      description: paymentForm.description || null,
+    });
+    if (error) toast.error(error.message);
+    else { toast.success("Payment added"); setPaymentTarget(null); fetchGroup(); }
+    setPaymentSaving(false);
+  }
 
   async function fetchGroup() {
     setLoading(true);
@@ -101,7 +148,7 @@ export default function GroupDetailPage() {
   async function fetchBookings(groupId: string) {
     const { data: bks } = await supabase
       .from("bookings")
-      .select("id, booking_number, representative_name, special_notes, start_date, end_date")
+      .select("id, booking_number, representative_name, representative_contact, special_notes, start_date, end_date, is_custom")
       .eq("group_id", groupId)
       .order("start_date");
 
@@ -110,7 +157,7 @@ export default function GroupDetailPage() {
     const summaries: BookingSummary[] = [];
     for (const b of bks) {
       const [guestRes, flightRes, folioRes] = await Promise.all([
-        supabase.from("guests").select("id").eq("booking_id", b.id).eq("is_cancelled", false),
+        supabase.from("guests").select("id, name_en, name_zh, age, birthday").eq("booking_id", b.id).eq("is_cancelled", false).order("name_en"),
         supabase.from("flights").select("type, flight_date, flight_time, departure_airport, arrival_airport").eq("booking_id", b.id).order("flight_date"),
         supabase.from("folio_lines").select("type, amount, status").eq("booking_id", b.id).eq("status", "posted"),
       ]);
@@ -121,6 +168,7 @@ export default function GroupDetailPage() {
         guest_count: guestRes.data?.length || 0,
         balance: revenue - payment,
         flights: (flightRes.data as any[]) || [],
+        guests: (guestRes.data as GuestRow[]) || [],
       });
     }
     setBookings(summaries);
@@ -129,6 +177,9 @@ export default function GroupDetailPage() {
   async function handleSave() {
     if (!form.start_date || !form.end_date || !form.tour_type_id) {
       toast.error("Fill required fields"); return;
+    }
+    if (form.end_date < form.start_date) {
+      toast.error("End date cannot be before start date"); return;
     }
     setSaving(true);
     const payload = { start_date: form.start_date, end_date: form.end_date, tour_type_id: form.tour_type_id, notes: form.notes || null };
@@ -258,168 +309,350 @@ export default function GroupDetailPage() {
       {/* Tabs */}
       {!isNew && group && (
         <Tabs defaultValue="guests" className="space-y-4">
-          <TabsList>
-            <TabsTrigger value="guests">Guest Summary</TabsTrigger>
-            <TabsTrigger value="itinerary">Itinerary Summary</TabsTrigger>
+          <TabsList className="rounded-xl bg-[#f3f4f6] p-1">
+            <TabsTrigger value="guests" className="flex items-center gap-1.5 rounded-lg px-5 py-2 text-sm font-medium text-[#6b7280] data-[state=active]:bg-white data-[state=active]:text-[#111827] data-[state=active]:shadow-sm">
+              <Users className="h-3.5 w-3.5" /> Guest Summary
+            </TabsTrigger>
+            <TabsTrigger value="itinerary" className="flex items-center gap-1.5 rounded-lg px-5 py-2 text-sm font-medium text-[#6b7280] data-[state=active]:bg-white data-[state=active]:text-[#111827] data-[state=active]:shadow-sm">
+              <CalendarDays className="h-3.5 w-3.5" /> Itinerary Summary
+            </TabsTrigger>
           </TabsList>
 
           {/* Tab 1: Guest Summary */}
           <TabsContent value="guests">
-            <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Booking</TableHead>
-                    <TableHead>Representative</TableHead>
-                    <TableHead className="w-[60px] text-center">Pax</TableHead>
-                    <TableHead>Pickup</TableHead>
-                    <TableHead>Dropoff</TableHead>
-                    <TableHead className="w-[100px] text-right">Balance</TableHead>
-                    <TableHead>Notes</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
+            {(() => {
+              // Calculate nights from group dates
+              const nights: string[] = [];
+              if (group.start_date && group.end_date) {
+                const d = new Date(group.start_date);
+                const end = new Date(group.end_date);
+                while (d < end) {
+                  nights.push(d.toISOString().slice(0, 10));
+                  d.setDate(d.getDate() + 1);
+                }
+              }
+              const totalCols = 3 + nights.length; // #, EN, ZH, Age, Birthday + nights
+              return (
+                <div className="space-y-3">
                   {bookings.length === 0 ? (
-                    <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground">No bookings in this group</TableCell></TableRow>
+                    <div className="rounded-xl border border-[#e5e7eb] bg-white p-8 text-center text-sm text-muted-foreground">No bookings in this group</div>
                   ) : bookings.map((b) => {
                     const pickup = b.flights.find((f) => f.type === "pickup");
                     const dropoff = b.flights.find((f) => f.type === "dropoff");
+                    const flightStr = (f: typeof pickup) => f ? `${f.flight_date} ${f.flight_time ? f.flight_time.slice(0,5) : ""} ${f.departure_airport}→${f.arrival_airport}` : "-";
+                    const isFlightOutOfRange = (f: typeof pickup, type: "pickup" | "dropoff") => {
+                      if (!f || !group.start_date || !group.end_date) return false;
+                      const fDate = f.flight_date;
+                      if (type === "pickup") return fDate < group.start_date || fDate > group.end_date;
+                      if (type === "dropoff") return fDate < group.start_date || fDate > group.end_date;
+                      return false;
+                    };
                     return (
-                      <TableRow key={b.id}>
-                        <TableCell>
-                          <a href={`/bookings/${b.id}`} className="font-medium text-[#74a2b4] hover:underline">{b.booking_number}</a>
-                        </TableCell>
-                        <TableCell>{b.representative_name}</TableCell>
-                        <TableCell className="text-center">{b.guest_count}</TableCell>
-                        <TableCell className="text-xs">
-                          {pickup ? `${pickup.flight_date} ${pickup.flight_time ? pickup.flight_time.slice(0, 5) : ""} ${pickup.departure_airport}→${pickup.arrival_airport}` : "-"}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {dropoff ? `${dropoff.flight_date} ${dropoff.flight_time ? dropoff.flight_time.slice(0, 5) : ""} ${dropoff.departure_airport}→${dropoff.arrival_airport}` : "-"}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <span className={`text-sm font-semibold ${b.balance > 0 ? "text-amber-600" : "text-green-600"}`}>
-                            {b.balance > 0 ? b.balance.toLocaleString() : "✓"}
-                          </span>
-                        </TableCell>
-                        <TableCell className="text-xs text-[#6b7280]">{b.special_notes || "-"}</TableCell>
-                      </TableRow>
+                      <div key={b.id} className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]">
+                        {/* Booking header */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e7eb] bg-[#f9fafb] px-4 py-2.5">
+                          <div className="flex items-center gap-3">
+                            <a href={`/bookings/${b.id}`} className="text-sm font-semibold text-[#74a2b4] hover:underline">{b.booking_number}</a>
+                            <span className="text-sm font-medium text-[#374151]">{b.representative_name}</span>
+                            {b.representative_contact && <span className="text-sm text-[#6b7280]">{b.representative_contact}</span>}
+                            <span className="rounded-full bg-[#e5e7eb] px-2 py-0.5 text-xs text-[#6b7280]">{b.guest_count} pax</span>
+                          </div>
+                          <div className="flex items-center gap-4">
+                            <div className="flex items-center gap-3 text-xs">
+                              {pickup && (
+                                <span className={isFlightOutOfRange(pickup, "pickup") ? "text-orange-500" : "text-[#6b7280]"}>
+                                  ✈ Arrival {flightStr(pickup)}
+                                </span>
+                              )}
+                              {dropoff && (
+                                <span className={isFlightOutOfRange(dropoff, "dropoff") ? "text-orange-500" : "text-[#6b7280]"}>
+                                  ✈ Departure {flightStr(dropoff)}
+                                </span>
+                              )}
+                            </div>
+                            {b.balance > 0 ? (
+                              <button
+                                onClick={() => openQuickPayment(b)}
+                                className="rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1 text-sm font-semibold text-amber-600 hover:bg-amber-100 transition-colors"
+                              >
+                                💰 Balance ${b.balance.toLocaleString()}
+                              </button>
+                            ) : (
+                              <span className="text-sm font-semibold text-emerald-600">✓ Paid</span>
+                            )}
+                          </div>
+                        </div>
+                        {/* Guest table */}
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm">
+                            <thead>
+                              <tr className="border-b border-[#e5e7eb] bg-[#fafafa]">
+                                <th className="px-2 py-1.5 text-left text-xs font-medium text-[#6b7280] w-6">#</th>
+                                <th className="px-2 py-1.5 text-left text-xs font-medium text-[#6b7280] w-36">English Name</th>
+                                <th className="px-2 py-1.5 text-left text-xs font-medium text-[#6b7280] w-24">Chinese Name</th>
+                                <th className="px-2 py-1.5 text-center text-xs font-medium text-[#6b7280] w-10">Age</th>
+                                {nights.map((night, ni) => (
+                                  <th key={night} className="px-3 py-2 text-center text-xs font-medium text-[#9ca3af] w-24">
+                                    <div>Day {ni + 1}</div>
+                                    <div className="font-normal text-[10px] text-[#c4c9d4]">{night.slice(5)}</div>
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {b.guests.length === 0 ? (
+                                <tr><td colSpan={4 + nights.length} className="px-3 py-4 text-center text-xs text-muted-foreground">No guests added</td></tr>
+                              ) : b.guests.map((g, idx) => (
+                                <tr key={g.id} className={`border-b border-[#f3f4f6] ${idx % 2 === 0 ? "" : "bg-[#fafafa]"}`}>
+                                  <td className="px-3 py-2 text-xs text-[#9ca3af]">{idx + 1}</td>
+                                  <td className="px-3 py-2 font-medium">
+                                    {g.name_en}
+                                    {g.birthday && <span className="ml-1.5 text-[10px] text-[#f59e0b]">🎂 {g.birthday.slice(5)}</span>}
+                                  </td>
+                                  <td className="px-3 py-2 text-[#6b7280]">{g.name_zh || "-"}</td>
+                                  <td className="px-3 py-2 text-center text-[#6b7280]">{g.age ?? "-"}</td>
+                                  {nights.map((night) => (
+                                    <td key={night} className="px-2 py-1.5 text-center">
+                                      <div className="rounded border border-dashed border-[#e5e7eb] bg-[#f9fafb] px-2 py-1 text-[11px] text-[#c4c9d4] min-w-[72px]">
+                                        Twin
+                                      </div>
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        {b.special_notes && (
+                          <div className="border-t border-[#e5e7eb] px-4 py-2 text-xs text-[#6b7280]">
+                            📝 {b.special_notes}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
-                </TableBody>
-              </Table>
-            </div>
+                </div>
+              );
+            })()}
           </TabsContent>
 
           {/* Tab 2: Itinerary Summary */}
           <TabsContent value="itinerary">
-            <ItinerarySummary bookingIds={bookings.map((b) => b.id)} groupStartDate={group.start_date} groupEndDate={group.end_date} />
+            <ItinerarySummary bookings={bookings} groupStartDate={group.start_date} groupEndDate={group.end_date} />
           </TabsContent>
         </Tabs>
       )}
+
+      {/* Quick Payment Dialog */}
+      <Dialog open={!!paymentTarget} onOpenChange={(open) => { if (!open) setPaymentTarget(null); }}>
+        <DialogContent key={paymentKey} className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Add Payment</DialogTitle>
+          </DialogHeader>
+          {paymentTarget && (
+            <div className="space-y-3 py-1">
+              <div className="rounded-md bg-[#f9fafb] border border-[#e5e7eb] px-3 py-2 text-xs text-[#6b7280]">
+                {paymentTarget.booking_number} · {paymentTarget.representative_name}
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Payment Method *</label>
+                <div className="flex flex-wrap gap-2">
+                  {paymentTxCodes.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setPaymentForm((p) => ({ ...p, transaction_code_id: c.id }))}
+                      className={`rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+                        paymentForm.transaction_code_id === c.id
+                          ? "border-[#74a2b4] bg-[#74a2b4] text-white"
+                          : "border-[#e5e7eb] bg-white text-[#374151] hover:bg-[#f3f4f6]"
+                      }`}
+                    >
+                      {c.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Amount *</label>
+                <Input
+                  type="number" step="0.01" min="0.01"
+                  value={paymentForm.amount}
+                  onChange={(e) => setPaymentForm((p) => ({ ...p, amount: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Reference No.</label>
+                <Input
+                  value={paymentForm.reference_number}
+                  onChange={(e) => setPaymentForm((p) => ({ ...p, reference_number: e.target.value }))}
+                  placeholder="Check #, bank transfer ID, etc."
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Description</label>
+                <Input
+                  value={paymentForm.description}
+                  onChange={(e) => setPaymentForm((p) => ({ ...p, description: e.target.value }))}
+                />
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <button onClick={() => setPaymentTarget(null)} className="rounded-md border border-[#e5e7eb] px-4 py-2 text-sm hover:bg-[#f3f4f6]">Cancel</button>
+            <button onClick={handleQuickPayment} disabled={paymentSaving} className="rounded-md bg-[#74a2b4] px-4 py-2 text-sm font-medium text-white hover:bg-[#628d9e] disabled:opacity-50">
+              {paymentSaving ? "Saving..." : "Add Payment"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
 // Sub-component for itinerary summary
-function ItinerarySummary({ bookingIds, groupStartDate, groupEndDate }: { bookingIds: string[]; groupStartDate: string; groupEndDate: string }) {
+function ItinerarySummary({ bookings, groupStartDate, groupEndDate }: {
+  bookings: BookingSummary[];
+  groupStartDate: string;
+  groupEndDate: string;
+}) {
   const supabase = createClient();
-  const [items, setItems] = useState<any[]>([]);
+  const [allItems, setAllItems] = useState<any[]>([]);
+
+  const groupBookings = bookings.filter((b) => !b.is_custom);
+  const privateBookings = bookings.filter((b) => b.is_custom);
+  const allIds = bookings.map((b) => b.id);
 
   useEffect(() => {
-    if (bookingIds.length === 0) return;
+    if (allIds.length === 0) return;
     (async () => {
       const { data } = await supabase
         .from("order_items")
-        .select("*, service_items(code, name, color, category, unit_type), bookings(booking_number, representative_name)")
-        .in("booking_id", bookingIds)
+        .select("*, service_items(code, name, color, category, unit_type), bookings(id, booking_number, representative_name, is_custom)")
+        .in("booking_id", allIds)
         .order("service_date")
         .order("service_item_id");
-      setItems(data || []);
+      setAllItems(data || []);
     })();
-  }, [bookingIds.join(",")]);
+  }, [allIds.join(",")]);
 
   function isRoomItem(item: any) {
     const cat = (item.service_items?.category || "").toLowerCase();
-    const name = (item.service_items?.name || "").toLowerCase();
     const unitType = (item.service_items?.unit_type || "").toLowerCase();
-    return unitType === "room" || unitType === "night" || cat.includes("room") || cat.includes("accommodation") || name.includes("room");
+    return unitType === "room" || unitType === "night" || cat.includes("room") || cat.includes("accommodation");
   }
 
-  // Group by date → service item
-  const byDate: Record<string, Record<string, { name: string; color: string; category: string; isRoom: boolean; total_qty: number; bookings: { number: string; rep: string; qty: number; notes: string | null }[] }>> = {};
-  for (const item of items) {
-    const date = item.service_date;
-    const code = item.service_items?.code || "?";
-    if (!byDate[date]) byDate[date] = {};
-    if (!byDate[date][code]) {
-      byDate[date][code] = {
-        name: item.service_items?.name || code,
-        color: item.service_items?.color || "#9ca3af",
-        category: item.service_items?.category || "",
-        isRoom: isRoomItem(item),
-        total_qty: 0,
-        bookings: [],
-      };
-    }
-    byDate[date][code].total_qty += Number(item.quantity);
-    byDate[date][code].bookings.push({
-      number: item.bookings?.booking_number || "",
-      rep: item.bookings?.representative_name || "",
-      qty: Number(item.quantity),
-      notes: item.notes,
-    });
-  }
-
-  const sortedDates = Object.keys(byDate).sort();
-
-  // Compute day number relative to group start
   function dayNumber(date: string) {
     const diff = (new Date(date).getTime() - new Date(groupStartDate).getTime()) / 86400000;
     return Math.round(diff) + 1;
   }
 
-  if (sortedDates.length === 0) {
+  function buildByDate(items: any[]) {
+    const byDate: Record<string, Record<string, { name: string; color: string; category: string; isRoom: boolean; total_qty: number; bookings: { rep: string; qty: number; notes: string | null }[] }>> = {};
+    for (const item of items) {
+      const date = item.service_date;
+      const code = item.service_items?.code || "?";
+      if (!byDate[date]) byDate[date] = {};
+      if (!byDate[date][code]) {
+        byDate[date][code] = {
+          name: item.service_items?.name || code,
+          color: item.service_items?.color || "#9ca3af",
+          category: item.service_items?.category || "",
+          isRoom: isRoomItem(item),
+          total_qty: 0,
+          bookings: [],
+        };
+      }
+      byDate[date][code].total_qty += Number(item.quantity);
+      byDate[date][code].bookings.push({ rep: item.bookings?.representative_name || "", qty: Number(item.quantity), notes: item.notes });
+    }
+    return byDate;
+  }
+
+  function renderDays(byDate: ReturnType<typeof buildByDate>) {
+    const sortedDates = Object.keys(byDate).sort();
+    if (sortedDates.length === 0) return null;
+    return (
+      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[140px]">Date</TableHead>
+              <TableHead>Service</TableHead>
+              <TableHead className="w-[80px] text-right">Qty</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {sortedDates.map((date) => {
+              const entries = Object.entries(byDate[date]);
+              const day = dayNumber(date);
+              return entries.map(([code, s], idx) => (
+                <TableRow key={`${date}-${code}`}>
+                  {idx === 0 && (
+                    <TableCell rowSpan={entries.length} className="border-r border-[#f3f4f6] align-top">
+                      <span className="block text-xs font-semibold text-[#374151]">Day {day}</span>
+                      <span className="block text-xs text-[#9ca3af]">{date}</span>
+                    </TableCell>
+                  )}
+                  <TableCell>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />
+                      {s.category && <span className="text-[10px] font-medium uppercase tracking-wide text-[#9ca3af]">{s.category} ·</span>}
+                      <span className="text-sm font-medium text-[#111827]">{s.name}</span>
+                    </div>
+                    {s.isRoom && (
+                      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 pl-4">
+                        {s.bookings.map((b, i) => (
+                          <span key={i} className="text-xs text-[#9ca3af]">{b.rep} × {b.qty}{b.notes ? ` (${b.notes})` : ""}</span>
+                        ))}
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right text-sm font-medium text-[#374151]">× {s.total_qty}</TableCell>
+                </TableRow>
+              ));
+            })}
+          </TableBody>
+        </Table>
+      </div>
+    );
+  }
+
+  const groupItems = allItems.filter((i) => groupBookings.some((b) => b.id === i.booking_id));
+  const groupByDate = buildByDate(groupItems);
+  const hasGroup = groupBookings.length > 0 && Object.keys(groupByDate).length > 0;
+
+  if (allItems.length === 0) {
     return <div className="rounded-xl border border-[#e5e7eb] bg-white p-8 text-center text-muted-foreground shadow-sm">No itinerary items</div>;
   }
 
   return (
-    <div className="space-y-3">
-      {sortedDates.map((date) => {
-        const services = byDate[date];
-        const day = dayNumber(date);
+    <div className="space-y-4">
+      {/* Group Tour section */}
+      {hasGroup && (
+        <div>
+          <div className="mb-2 flex items-center gap-2">
+            <span className="text-sm font-semibold text-[#374151]">Group Tour</span>
+            <span className="rounded-full bg-[#e5e7eb] px-2 py-0.5 text-xs text-[#6b7280]">{groupBookings.length} booking{groupBookings.length > 1 ? "s" : ""}</span>
+          </div>
+          {renderDays(groupByDate)}
+
+        </div>
+      )}
+
+      {/* Private bookings */}
+      {privateBookings.map((pb) => {
+        const pbItems = allItems.filter((i) => i.booking_id === pb.id);
+        const pbByDate = buildByDate(pbItems);
+        if (Object.keys(pbByDate).length === 0) return null;
         return (
-          <div key={date} className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]">
-            {/* Day header */}
-            <div className="border-b border-[#e5e7eb] bg-[#f9fafb] px-4 py-2.5">
-              <span className="text-sm font-semibold text-[#111827]">Day {day}</span>
-              <span className="ml-2 text-xs text-[#6b7280]">{date}</span>
+          <div key={pb.id}>
+            <div className="mb-2 flex items-center gap-2">
+              <span className="text-sm font-semibold text-[#374151]">{pb.booking_number}</span>
+              <span className="text-sm text-[#6b7280]">{pb.representative_name}</span>
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">♥ Private</span>
             </div>
-            {/* Services */}
-            <div className="divide-y divide-[#f3f4f6]">
-              {Object.entries(services).map(([code, s]) => (
-                <div key={code} className="px-4 py-2.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />
-                      <span className="text-sm font-medium text-[#111827]">{code} - {s.name}</span>
-                      {s.category && <span className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-[10px] text-[#6b7280]">{s.category}</span>}
-                    </div>
-                    <span className="text-sm font-semibold text-[#374151]">× {s.total_qty}</span>
-                  </div>
-                  {/* Room items: show per-booking breakdown */}
-                  {s.isRoom && (
-                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 pl-4">
-                      {s.bookings.map((b, i) => (
-                        <span key={i} className="text-xs text-[#9ca3af]">
-                          {b.rep} × {b.qty}{b.notes ? ` (${b.notes})` : ""}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+            {renderDays(pbByDate)}
           </div>
         );
       })}

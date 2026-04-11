@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { Pencil, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -94,11 +95,22 @@ export default function PricingPage() {
     fetchData();
   }, [fetchData]);
 
-  const filtered = rows.filter((r) => {
-    if (filterTourType !== "all" && r.tour_type_id !== filterTourType) return false;
-    if (filterService !== "all" && r.service_item_id !== filterService) return false;
-    return true;
-  });
+  const filtered = rows
+    .filter((r) => {
+      if (filterTourType !== "all" && r.tour_type_id !== filterTourType) return false;
+      if (filterService !== "all" && r.service_item_id !== filterService) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const codeA = a.tour_types?.code ?? "";
+      const codeB = b.tour_types?.code ?? "";
+      // Natural sort: S1, S2, ... S10 (not S1, S10, S2...)
+      if (codeA !== codeB) return codeA.localeCompare(codeB, undefined, { numeric: true });
+      // Then by season (effective_from ascending)
+      if (a.effective_from !== b.effective_from) return a.effective_from < b.effective_from ? -1 : 1;
+      // Then by pax count
+      return (a.tier_min ?? 0) - (b.tier_min ?? 0);
+    });
 
   function openNew() {
     setEditing({
@@ -238,15 +250,15 @@ export default function PricingPage() {
                   <TableCell>
                     <div className="flex gap-1">
                       <Button variant="ghost" size="sm" onClick={() => openEdit(r)}>
-                        Edit
+                        <Pencil className="h-3.5 w-3.5" />
                       </Button>
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="text-destructive"
+                        className="text-red-400 hover:text-red-600 hover:bg-red-50"
                         onClick={() => handleDelete(r.id)}
                       >
-                        Del
+                        <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </div>
                   </TableCell>
