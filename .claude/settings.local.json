@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//c/Users/eva3521/OneDrive - H Hospitality Group Corporation/20-Softwares/HHG-ERPEXT/backend/**)",
+      "Bash(npx next:*)",
+      "Bash(xargs grep:*)"
+    ]
+  }
+}

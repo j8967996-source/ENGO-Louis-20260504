@@ -3,9 +3,57 @@ import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+const dbSchema = (process.env.NEXT_PUBLIC_DB_SCHEMA || "public") as "public" | "dev";
 
 function getSupabase() {
-  return createClient(supabaseUrl, supabaseServiceKey);
+  return createClient(supabaseUrl, supabaseServiceKey, { db: { schema: dbSchema } });
+}
+
+let cachedHotels: { propertyID: string; propertyName: string }[] | null = null;
+
+function getCloudbedsConfig() {
+  const apiKey = process.env.CLOUDBEDS_API_KEY;
+  const baseUrl = process.env.CLOUDBEDS_BASE_URL || "https://hotels.cloudbeds.com/api/v1.2";
+  if (!apiKey) return null;
+  return { apiKey, baseUrl };
+}
+
+/** Fetch all hotels via getHotels, cached in memory */
+async function getHotels(apiKey: string, baseUrl: string) {
+  if (cachedHotels) return cachedHotels;
+  try {
+    const res = await fetch(`${baseUrl}/getHotels`, {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    });
+    const data = await res.json();
+    if (data.success && data.data?.length > 0) {
+      cachedHotels = data.data.map((h: any) => ({ propertyID: String(h.propertyID), propertyName: h.propertyName }));
+      return cachedHotels;
+    }
+  } catch {}
+  return [];
+}
+
+/**
+ * Try each hotel until we find the reservation.
+ * Returns the reservation data + propertyId + propertyName.
+ */
+async function findReservation(
+  baseUrl: string, apiKey: string, reservationId: string,
+  hotels: { propertyID: string; propertyName: string }[]
+): Promise<{ success: boolean; data?: any; propertyId?: string; propertyName?: string; message?: string }> {
+  const headers = { Authorization: `Bearer ${apiKey}`, Accept: "application/json" };
+  for (const h of hotels) {
+    try {
+      const res = await fetch(
+        `${baseUrl}/getReservation?propertyID=${h.propertyID}&reservationID=${reservationId}`,
+        { headers }
+      );
+      const data = await res.json();
+      if (data.success) return { success: true, data: data.data, propertyId: h.propertyID, propertyName: h.propertyName };
+    } catch {}
+  }
+  return { success: false, message: "Reservation not found in any property" };
 }
 
 // GET /api/cloudbeds?action=getReservation&reservationId=xxx
@@ -15,36 +63,20 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const action = searchParams.get("action");
 
-  const supabase = getSupabase();
-
-  // Fetch Cloudbeds config
-  const { data: config } = await supabase
-    .from("cloudbeds_config")
-    .select("*")
-    .eq("active", true)
-    .limit(1)
-    .single();
+  const config = getCloudbedsConfig();
 
   if (action === "getConfig") {
-    return NextResponse.json({
-      configured: !!config,
-      label: config?.label || null,
-    });
+    return NextResponse.json({ configured: !!config });
   }
 
   if (!config) {
     return NextResponse.json(
-      { error: "Cloudbeds not configured. Add API key in cloudbeds_config table." },
+      { error: "Cloudbeds not configured. Set CLOUDBEDS_API_KEY environment variable." },
       { status: 400 }
     );
   }
 
-  const baseUrl = config.base_url;
-  const apiKey = config.api_key;
-  const headers = {
-    Authorization: `Bearer ${apiKey}`,
-    Accept: "application/json",
-  };
+  const hotels = await getHotels(config.apiKey, config.baseUrl);
 
   try {
     if (action === "getReservation") {
@@ -52,31 +84,38 @@ export async function GET(request: NextRequest) {
       if (!reservationId) {
         return NextResponse.json({ error: "reservationId required" }, { status: 400 });
       }
-      const res = await fetch(`${baseUrl}/getReservation?reservationID=${reservationId}`, { headers });
-      const data = await res.json();
-      if (!data.success) {
-        return NextResponse.json({ error: data.message || "Failed to fetch reservation" }, { status: 400 });
+      const result = await findReservation(config.baseUrl, config.apiKey, reservationId, hotels);
+      if (!result.success) {
+        return NextResponse.json({ error: result.message || "Failed to fetch reservation" }, { status: 400 });
       }
-      return NextResponse.json(data.data);
+      return NextResponse.json(result.data);
     }
 
     if (action === "searchReservations") {
       const query = searchParams.get("query") || "";
       const checkInFrom = searchParams.get("checkInFrom") || "";
       const checkInTo = searchParams.get("checkInTo") || "";
-      const params = new URLSearchParams();
-      if (query) params.set("keyword", query);
-      if (checkInFrom) params.set("checkInFrom", checkInFrom);
-      if (checkInTo) params.set("checkInTo", checkInTo);
-      params.set("resultsFrom", "0");
-      params.set("resultsTo", "50");
+      const headers = { Authorization: `Bearer ${config.apiKey}`, Accept: "application/json" };
 
-      const res = await fetch(`${baseUrl}/getReservations?${params}`, { headers });
-      const data = await res.json();
-      if (!data.success) {
-        return NextResponse.json({ error: data.message || "Search failed" }, { status: 400 });
+      const allResults: any[] = [];
+      for (const h of hotels) {
+        const params = new URLSearchParams();
+        params.set("propertyID", h.propertyID);
+        if (query) params.set("keyword", query);
+        if (checkInFrom) params.set("checkInFrom", checkInFrom);
+        if (checkInTo) params.set("checkInTo", checkInTo);
+        params.set("pageNumber", "1");
+        params.set("pageSize", "50");
+
+        try {
+          const res = await fetch(`${config.baseUrl}/getReservations?${params}`, { headers });
+          const data = await res.json();
+          if (data.success && data.data) {
+            allResults.push(...(Array.isArray(data.data) ? data.data : []));
+          }
+        } catch {}
       }
-      return NextResponse.json(data.data || []);
+      return NextResponse.json(allResults);
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
@@ -85,26 +124,21 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST /api/cloudbeds  { action: "syncReservation", reservationId, bookingId, hotelReservationId }
+// POST /api/cloudbeds  { action: "syncReservation", reservationId, hotelReservationId }
 export async function POST(request: NextRequest) {
   const body = await request.json();
   const { action } = body;
 
-  const supabase = getSupabase();
-
-  const { data: config } = await supabase
-    .from("cloudbeds_config")
-    .select("*")
-    .eq("active", true)
-    .limit(1)
-    .single();
-
+  const config = getCloudbedsConfig();
   if (!config) {
     return NextResponse.json(
-      { error: "Cloudbeds not configured" },
+      { error: "Cloudbeds not configured. Set CLOUDBEDS_API_KEY environment variable." },
       { status: 400 }
     );
   }
+
+  const supabase = getSupabase();
+  const hotels = await getHotels(config.apiKey, config.baseUrl);
 
   if (action === "syncReservation") {
     const { reservationId, hotelReservationId } = body;
@@ -113,21 +147,19 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-      const res = await fetch(
-        `${config.base_url}/getReservation?reservationID=${reservationId}`,
-        { headers: { Authorization: `Bearer ${config.api_key}`, Accept: "application/json" } }
-      );
-      const data = await res.json();
-
-      if (!data.success) {
-        return NextResponse.json({ error: data.message || "Sync failed" }, { status: 400 });
+      const result = await findReservation(config.baseUrl, config.apiKey, reservationId, hotels);
+      if (!result.success) {
+        return NextResponse.json({ error: result.message || "Sync failed" }, { status: 400 });
       }
 
-      // Update the hotel_reservations record with fetched data
+      // Inject propertyName into reservation_data for display
+      const resData = { ...result.data, propertyName: result.propertyName };
+
       const { error } = await supabase
         .from("hotel_reservations")
         .update({
-          reservation_data: data.data,
+          reservation_data: resData,
+          property_id: result.propertyId,
           last_synced_at: new Date().toISOString(),
         })
         .eq("id", hotelReservationId);
@@ -136,7 +168,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: error.message }, { status: 500 });
       }
 
-      return NextResponse.json({ success: true, data: data.data });
+      return NextResponse.json({ success: true, data: resData, propertyId: result.propertyId });
     } catch (err: any) {
       return NextResponse.json({ error: err.message }, { status: 500 });
     }
@@ -150,7 +182,7 @@ export async function POST(request: NextRequest) {
 
     const { data: reservations } = await supabase
       .from("hotel_reservations")
-      .select("id, cloudbed_reservation_id")
+      .select("id, cloudbed_reservation_id, property_id")
       .eq("booking_id", bookingId);
 
     if (!reservations || reservations.length === 0) {
@@ -160,20 +192,25 @@ export async function POST(request: NextRequest) {
     const results = [];
     for (const r of reservations) {
       try {
-        const res = await fetch(
-          `${config.base_url}/getReservation?reservationID=${r.cloudbed_reservation_id}`,
-          { headers: { Authorization: `Bearer ${config.api_key}`, Accept: "application/json" } }
-        );
-        const data = await res.json();
+        // If we already know the propertyId, search that one first
+        const searchHotels = r.property_id
+          ? [hotels.find((h) => h.propertyID === r.property_id)!, ...hotels.filter((h) => h.propertyID !== r.property_id)].filter(Boolean)
+          : hotels;
+        const result = await findReservation(config.baseUrl, config.apiKey, r.cloudbed_reservation_id, searchHotels);
 
-        if (data.success) {
+        if (result.success) {
+          const resData = { ...result.data, propertyName: result.propertyName };
           await supabase
             .from("hotel_reservations")
-            .update({ reservation_data: data.data, last_synced_at: new Date().toISOString() })
+            .update({
+              reservation_data: resData,
+              property_id: result.propertyId,
+              last_synced_at: new Date().toISOString(),
+            })
             .eq("id", r.id);
           results.push({ id: r.id, success: true });
         } else {
-          results.push({ id: r.id, success: false, error: data.message });
+          results.push({ id: r.id, success: false, error: result.message });
         }
       } catch (err: any) {
         results.push({ id: r.id, success: false, error: err.message });

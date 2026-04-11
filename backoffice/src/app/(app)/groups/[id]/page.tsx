@@ -39,6 +39,12 @@ interface GuestRow {
   birthday: string | null;
 }
 
+interface HotelReservation {
+  id: string;
+  cloudbed_reservation_id: string;
+  reservation_data: any;
+}
+
 interface BookingSummary {
   id: string;
   booking_number: string;
@@ -52,6 +58,7 @@ interface BookingSummary {
   balance: number;
   flights: { type: string; flight_date: string; flight_time: string | null; departure_airport: string; arrival_airport: string }[];
   guests: GuestRow[];
+  hotelReservations: HotelReservation[];
 }
 
 interface TourType { id: string; code: string; name: string; }
@@ -156,10 +163,11 @@ export default function GroupDetailPage() {
 
     const summaries: BookingSummary[] = [];
     for (const b of bks) {
-      const [guestRes, flightRes, folioRes] = await Promise.all([
+      const [guestRes, flightRes, folioRes, hotelRes] = await Promise.all([
         supabase.from("guests").select("id, name_en, name_zh, age, birthday").eq("booking_id", b.id).eq("is_cancelled", false).order("name_en"),
         supabase.from("flights").select("type, flight_date, flight_time, departure_airport, arrival_airport").eq("booking_id", b.id).order("flight_date"),
         supabase.from("folio_lines").select("type, amount, status").eq("booking_id", b.id).eq("status", "posted"),
+        supabase.from("hotel_reservations").select("id, cloudbed_reservation_id, reservation_data").eq("booking_id", b.id),
       ]);
       const revenue = (folioRes.data || []).filter((f: any) => f.type === "revenue").reduce((s: number, f: any) => s + Number(f.amount), 0);
       const payment = (folioRes.data || []).filter((f: any) => f.type === "payment" || f.type === "refund").reduce((s: number, f: any) => s + Number(f.amount), 0);
@@ -169,6 +177,7 @@ export default function GroupDetailPage() {
         balance: revenue - payment,
         flights: (flightRes.data as any[]) || [],
         guests: (guestRes.data as GuestRow[]) || [],
+        hotelReservations: (hotelRes.data as HotelReservation[]) || [],
       });
     }
     setBookings(summaries);
@@ -391,17 +400,11 @@ export default function GroupDetailPage() {
                                 <th className="px-2 py-1.5 text-left text-xs font-medium text-[#6b7280] w-36">English Name</th>
                                 <th className="px-2 py-1.5 text-left text-xs font-medium text-[#6b7280] w-24">Chinese Name</th>
                                 <th className="px-2 py-1.5 text-center text-xs font-medium text-[#6b7280] w-10">Age</th>
-                                {nights.map((night, ni) => (
-                                  <th key={night} className="px-3 py-2 text-center text-xs font-medium text-[#9ca3af] w-24">
-                                    <div>Day {ni + 1}</div>
-                                    <div className="font-normal text-[10px] text-[#c4c9d4]">{night.slice(5)}</div>
-                                  </th>
-                                ))}
                               </tr>
                             </thead>
                             <tbody>
                               {b.guests.length === 0 ? (
-                                <tr><td colSpan={4 + nights.length} className="px-3 py-4 text-center text-xs text-muted-foreground">No guests added</td></tr>
+                                <tr><td colSpan={4} className="px-3 py-4 text-center text-xs text-muted-foreground">No guests added</td></tr>
                               ) : b.guests.map((g, idx) => (
                                 <tr key={g.id} className={`border-b border-[#f3f4f6] ${idx % 2 === 0 ? "" : "bg-[#fafafa]"}`}>
                                   <td className="px-3 py-2 text-xs text-[#9ca3af]">{idx + 1}</td>
@@ -411,18 +414,34 @@ export default function GroupDetailPage() {
                                   </td>
                                   <td className="px-3 py-2 text-[#6b7280]">{g.name_zh || "-"}</td>
                                   <td className="px-3 py-2 text-center text-[#6b7280]">{g.age ?? "-"}</td>
-                                  {nights.map((night) => (
-                                    <td key={night} className="px-2 py-1.5 text-center">
-                                      <div className="rounded border border-dashed border-[#e5e7eb] bg-[#f9fafb] px-2 py-1 text-[11px] text-[#c4c9d4] min-w-[72px]">
-                                        Twin
-                                      </div>
-                                    </td>
-                                  ))}
                                 </tr>
                               ))}
                             </tbody>
                           </table>
                         </div>
+                        {/* Hotel Reservations */}
+                        {b.hotelReservations.some((hr) => hr.reservation_data?.assigned?.length) && (
+                          <div className="border-t border-[#e5e7eb]">
+                            {b.hotelReservations.filter((hr) => hr.reservation_data?.assigned?.length).map((hr) => {
+                              const d = hr.reservation_data;
+                              return (
+                                <div key={hr.id} className="px-4 py-2">
+                                  <div className="flex items-center gap-2 mb-1.5">
+                                    <span className="text-xs font-semibold text-[#374151]">{d.propertyName || "Hotel"}</span>
+                                    <span className="text-[10px] text-[#9ca3af]">{d.startDate} ~ {d.endDate}</span>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {d.assigned.map((a: any, i: number) => (
+                                      <span key={i} className="rounded-md border border-[#74a2b4]/20 bg-[#f0f7fa] px-2 py-0.5 text-[11px] font-medium text-[#74a2b4]">
+                                        {a.roomName}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                         {b.special_notes && (
                           <div className="border-t border-[#e5e7eb] px-4 py-2 text-xs text-[#6b7280]">
                             📝 {b.special_notes}

@@ -3,27 +3,32 @@ import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+const dbSchema = (process.env.NEXT_PUBLIC_DB_SCHEMA || "public") as "public" | "dev";
 
 function getSupabase() {
-  return createClient(supabaseUrl, supabaseServiceKey);
+  return createClient(supabaseUrl, supabaseServiceKey, { db: { schema: dbSchema } });
 }
+
+const HANDLED_EVENTS = [
+  "reservation/accommodation_changed",
+  "reservation/dates_changed",
+  "reservation/status_changed",
+];
 
 /**
  * Cloudbeds Webhook Endpoint
  *
- * Cloudbeds sends POST when a reservation is modified.
- * We detect room changes and:
- *   1. Update reservation_data in hotel_reservations
- *   2. Write a notification record
- *   3. Push a LINE message to the configured group
+ * Receives POST from Cloudbeds when a reservation changes.
+ * Handled events:
+ *   - reservation/accommodation_changed (room reassignment)
+ *   - reservation/dates_changed (stay dates modified)
+ *   - reservation/status_changed (confirmed, canceled, checked_in, etc.)
  *
- * Webhook payload from Cloudbeds (reservation/modified):
- * {
- *   "event": "reservation/modified",
- *   "propertyID": "...",
- *   "reservationID": "ABC123",
- *   "timestamp": "2026-04-04T12:00:00Z"
- * }
+ * On change:
+ *   1. Re-fetch full reservation data from Cloudbeds API
+ *   2. Update hotel_reservations in DB
+ *   3. Write a notification record
+ *   4. Push a LINE message to the staff group
  */
 export async function POST(request: NextRequest) {
   let body: any;
@@ -33,11 +38,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const event = body.event;
+  const event = body.event as string;
   const reservationID = body.reservationID || body.reservationId;
 
-  // Only handle reservation/modified
-  if (event !== "reservation/modified" || !reservationID) {
+  if (!event || !reservationID || !HANDLED_EVENTS.includes(event)) {
     return NextResponse.json({ ok: true, skipped: true });
   }
 
@@ -46,34 +50,39 @@ export async function POST(request: NextRequest) {
   // Find matching hotel_reservation records
   const { data: hotelReservations } = await supabase
     .from("hotel_reservations")
-    .select("id, booking_id, cloudbed_reservation_id, reservation_data")
+    .select("id, booking_id, cloudbed_reservation_id, reservation_data, property_id")
     .eq("cloudbed_reservation_id", String(reservationID));
 
   if (!hotelReservations || hotelReservations.length === 0) {
-    // Not tracked in our system, ignore
     return NextResponse.json({ ok: true, skipped: true, reason: "reservation not tracked" });
   }
 
-  // Fetch Cloudbeds config for API key + LINE group
-  const { data: config } = await supabase
-    .from("cloudbeds_config")
-    .select("*")
-    .eq("active", true)
-    .limit(1)
-    .single();
+  const apiKey = process.env.CLOUDBEDS_API_KEY;
+  const baseUrl = process.env.CLOUDBEDS_BASE_URL || "https://hotels.cloudbeds.com/api/v1.2";
+  // Cloudbeds webhook payload includes propertyID
+  const propertyId = body.propertyID || body.propertyId || hotelReservations[0]?.property_id;
 
-  if (!config) {
-    return NextResponse.json({ error: "Cloudbeds not configured" }, { status: 500 });
+  if (!apiKey) {
+    return NextResponse.json({ error: "CLOUDBEDS_API_KEY not configured" }, { status: 500 });
   }
 
+  // Get LINE group ID from ai_config
+  const { data: aiConfig } = await supabase
+    .from("ai_config")
+    .select("notify_group_id")
+    .limit(1)
+    .single();
+  const lineGroupId = aiConfig?.notify_group_id;
+
   // Fetch latest reservation data from Cloudbeds
+  const pid = propertyId ? `propertyID=${propertyId}&` : "";
   let newData: any;
   try {
     const res = await fetch(
-      `${config.base_url}/getReservation?reservationID=${reservationID}`,
+      `${baseUrl}/getReservation?${pid}reservationID=${reservationID}`,
       {
         headers: {
-          Authorization: `Bearer ${config.api_key}`,
+          Authorization: `Bearer ${apiKey}`,
           Accept: "application/json",
         },
       }
@@ -87,18 +96,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 
-  // Process each matching hotel_reservation
   for (const hr of hotelReservations) {
     const oldData = hr.reservation_data || {};
-
-    // Detect room change
-    const oldRoom = oldData.roomName || oldData.assignedRooms?.[0]?.roomName || null;
-    const newRoom = newData.roomName || newData.assignedRooms?.[0]?.roomName || null;
-    const oldRoomType = oldData.roomTypeName || oldData.assignedRooms?.[0]?.roomTypeName || null;
-    const newRoomType = newData.roomTypeName || newData.assignedRooms?.[0]?.roomTypeName || null;
-
-    const roomChanged = (oldRoom && newRoom && oldRoom !== newRoom) ||
-                        (oldRoomType && newRoomType && oldRoomType !== newRoomType);
 
     // Update reservation_data
     await supabase
@@ -109,60 +108,103 @@ export async function POST(request: NextRequest) {
       })
       .eq("id", hr.id);
 
-    if (roomChanged) {
-      // Get booking info for notification context
-      const { data: booking } = await supabase
-        .from("bookings")
-        .select("booking_number, representative_name")
-        .eq("id", hr.booking_id)
-        .single();
+    // Get booking info for notification context
+    const { data: booking } = await supabase
+      .from("bookings")
+      .select("booking_number, representative_name")
+      .eq("id", hr.booking_id)
+      .single();
 
-      const bookingLabel = booking
-        ? `${booking.booking_number} (${booking.representative_name})`
-        : hr.booking_id;
+    const bookingLabel = booking
+      ? `${booking.booking_number} (${booking.representative_name})`
+      : hr.booking_id;
 
-      const title = "Room Change Detected";
-      const message = `Reservation ${reservationID} — ${bookingLabel}\n`
+    // Build notification based on event type
+    let title = "";
+    let message = "";
+    let lineText = "";
+    let notificationType = "";
+    let metadata: Record<string, any> = { reservation_id: reservationID };
+
+    if (event === "reservation/accommodation_changed") {
+      const oldRoom = oldData.assigned?.[0]?.roomName || null;
+      const newRoom = newData.assigned?.[0]?.roomName || null;
+      const oldRoomType = oldData.assigned?.[0]?.roomTypeName || null;
+      const newRoomType = newData.assigned?.[0]?.roomTypeName || null;
+
+      if (oldRoom === newRoom && oldRoomType === newRoomType) continue;
+
+      title = "Room Change Detected";
+      message = `Reservation ${reservationID} — ${bookingLabel}\n`
         + `Room: ${oldRoom || "?"} → ${newRoom || "?"}\n`
         + `Type: ${oldRoomType || "?"} → ${newRoomType || "?"}`;
+      notificationType = "room_change";
+      metadata = { ...metadata, old_room: oldRoom, new_room: newRoom, old_room_type: oldRoomType, new_room_type: newRoomType };
+      lineText = `🏨 換房通知\n\n`
+        + `訂單: ${bookingLabel}\n`
+        + `Cloudbeds ID: ${reservationID}\n`
+        + `原房間: ${oldRoom || "?"} (${oldRoomType || "?"})\n`
+        + `新房間: ${newRoom || "?"} (${newRoomType || "?"})\n`
+        + `日期: ${newData.startDate || "?"} ~ ${newData.endDate || "?"}`;
 
-      // 1. Write notification
-      await supabase.from("notifications").insert({
-        type: "room_change",
-        title,
-        message,
-        booking_id: hr.booking_id,
-        hotel_reservation_id: hr.id,
-        metadata: {
-          old_room: oldRoom,
-          new_room: newRoom,
-          old_room_type: oldRoomType,
-          new_room_type: newRoomType,
-          reservation_id: reservationID,
-        },
-      });
+    } else if (event === "reservation/dates_changed") {
+      const oldStart = oldData.startDate;
+      const oldEnd = oldData.endDate;
+      const newStart = newData.startDate;
+      const newEnd = newData.endDate;
 
-      // 2. Push LINE message
-      if (config.line_group_id) {
-        await pushLineMessage(
-          config.line_group_id,
-          `🏨 換房通知\n\n`
-            + `訂單: ${bookingLabel}\n`
-            + `Cloudbeds ID: ${reservationID}\n`
-            + `原房間: ${oldRoom || "?"} (${oldRoomType || "?"})\n`
-            + `新房間: ${newRoom || "?"} (${newRoomType || "?"})\n`
-            + `日期: ${newData.startDate || "?"} ~ ${newData.endDate || "?"}`
-        );
-      }
+      if (oldStart === newStart && oldEnd === newEnd) continue;
+
+      title = "Dates Changed";
+      message = `Reservation ${reservationID} — ${bookingLabel}\n`
+        + `Dates: ${oldStart || "?"} ~ ${oldEnd || "?"} → ${newStart || "?"} ~ ${newEnd || "?"}`;
+      notificationType = "dates_change";
+      metadata = { ...metadata, old_start: oldStart, old_end: oldEnd, new_start: newStart, new_end: newEnd };
+      lineText = `📅 日期變更通知\n\n`
+        + `訂單: ${bookingLabel}\n`
+        + `Cloudbeds ID: ${reservationID}\n`
+        + `原日期: ${oldStart || "?"} ~ ${oldEnd || "?"}\n`
+        + `新日期: ${newStart || "?"} ~ ${newEnd || "?"}`;
+
+    } else if (event === "reservation/status_changed") {
+      const oldStatus = oldData.status;
+      const newStatus = newData.status;
+
+      if (oldStatus === newStatus) continue;
+
+      title = "Status Changed";
+      message = `Reservation ${reservationID} — ${bookingLabel}\n`
+        + `Status: ${oldStatus || "?"} → ${newStatus || "?"}`;
+      notificationType = "status_change";
+      metadata = { ...metadata, old_status: oldStatus, new_status: newStatus };
+      lineText = `📋 狀態變更通知\n\n`
+        + `訂單: ${bookingLabel}\n`
+        + `Cloudbeds ID: ${reservationID}\n`
+        + `原狀態: ${oldStatus || "?"}\n`
+        + `新狀態: ${newStatus || "?"}`;
+    }
+
+    if (!title) continue;
+
+    // Write notification
+    await supabase.from("notifications").insert({
+      type: notificationType,
+      title,
+      message,
+      booking_id: hr.booking_id,
+      hotel_reservation_id: hr.id,
+      metadata,
+    });
+
+    // Push LINE message
+    if (lineGroupId && lineText) {
+      await pushLineMessage(lineGroupId, lineText);
     }
   }
 
   return NextResponse.json({ ok: true, processed: hotelReservations.length });
 }
 
-/**
- * Push a text message to a LINE group using the Messaging API
- */
 async function pushLineMessage(groupId: string, text: string) {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   if (!token) {

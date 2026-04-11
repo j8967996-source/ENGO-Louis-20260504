@@ -52,12 +52,34 @@ export function HotelSection({ bookingId }: { bookingId: string }) {
   async function addReservation() {
     if (!newResId.trim()) return;
     setAdding(true);
-    const { error } = await supabase.from("hotel_reservations").insert({
+    const { data: inserted, error } = await supabase.from("hotel_reservations").insert({
       booking_id: bookingId,
       cloudbed_reservation_id: newResId.trim(),
-    });
-    if (error) toast.error(error.message);
-    else { toast.success("Reservation added"); setNewResId(""); fetchReservations(); }
+    }).select("id").single();
+    if (error) {
+      toast.error(error.message);
+      setAdding(false);
+      return;
+    }
+    setNewResId("");
+    // Auto-sync from Cloudbeds
+    try {
+      const res = await fetch("/api/cloudbeds", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "syncReservation",
+          reservationId: newResId.trim(),
+          hotelReservationId: inserted.id,
+        }),
+      });
+      const data = await res.json();
+      if (data.error) toast.error(`Added but sync failed: ${data.error}`);
+      else toast.success("Reservation added & synced");
+    } catch {
+      toast.error("Added but sync failed");
+    }
+    fetchReservations();
     setAdding(false);
   }
 
@@ -236,13 +258,16 @@ export function HotelSection({ bookingId }: { bookingId: string }) {
                 return (
                   <div key={r.id} className="rounded-lg border border-[#e5e7eb] p-4">
                     <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm font-medium">{r.cloudbed_reservation_id}</span>
-                        {d.status && (
-                          <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusColor(d.status)}`}>
-                            {d.status}
-                          </span>
-                        )}
+                      <div>
+                        <div className="text-sm font-semibold text-[#111827]">{d.propertyName || "Hotel"}</div>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className="font-mono text-[11px] text-[#9ca3af]">{r.cloudbed_reservation_id}</span>
+                          {d.status && (
+                            <span className={`inline-flex rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${getStatusColor(d.status)}`}>
+                              {d.status}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="flex items-center gap-2">
                         {configured && (
@@ -256,35 +281,39 @@ export function HotelSection({ bookingId }: { bookingId: string }) {
                       </div>
                     </div>
                     {d.guestName || d.startDate ? (
-                      <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-[#6b7280]">
-                        {d.guestName && (
-                          <div><span className="font-medium text-[#111827]">Guest:</span> {d.guestName}</div>
-                        )}
-                        {d.roomTypeName && (
-                          <div><span className="font-medium text-[#111827]">Room Type:</span> {d.roomTypeName}</div>
-                        )}
-                        {d.roomName && (
-                          <div><span className="font-medium text-[#111827]">Room:</span> {d.roomName}</div>
-                        )}
-                        {d.startDate && d.endDate && (
-                          <div><span className="font-medium text-[#111827]">Stay:</span> {d.startDate} ~ {d.endDate}</div>
-                        )}
-                        {d.adults != null && (
-                          <div><span className="font-medium text-[#111827]">Guests:</span> {d.adults} adult{d.adults > 1 ? "s" : ""}{d.children ? `, ${d.children} child` : ""}</div>
-                        )}
-                        {d.total != null && (
-                          <div><span className="font-medium text-[#111827]">Total:</span> {d.currency || ""} {Number(d.total).toLocaleString()}</div>
-                        )}
-                        {d.balance != null && (
-                          <div>
-                            <span className="font-medium text-[#111827]">Balance:</span>{" "}
-                            <span className={Number(d.balance) > 0 ? "text-amber-600 font-medium" : "text-green-600"}>
-                              {d.currency || ""} {Number(d.balance).toLocaleString()}
-                            </span>
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-[#6b7280]">
+                          {d.guestName && (
+                            <div><span className="font-medium text-[#111827]">Guest:</span> {d.guestName}</div>
+                          )}
+                          {d.startDate && d.endDate && (
+                            <div><span className="font-medium text-[#111827]">Stay:</span> {d.startDate} ~ {d.endDate}</div>
+                          )}
+                          {d.adults != null && (
+                            <div><span className="font-medium text-[#111827]">Guests:</span> {d.adults} adult{d.adults > 1 ? "s" : ""}{d.children ? `, ${d.children} child` : ""}</div>
+                          )}
+                        </div>
+                        {Array.isArray(d.assigned) && d.assigned.length > 0 && (
+                          <div className="rounded-md border border-[#e5e7eb] overflow-hidden">
+                            <table className="w-full text-xs">
+                              <thead>
+                                <tr className="bg-[#f9fafb] border-b border-[#e5e7eb]">
+                                  <th className="px-3 py-1.5 text-left font-medium text-[#6b7280]">Room</th>
+                                  <th className="px-3 py-1.5 text-left font-medium text-[#6b7280]">Type</th>
+                                  <th className="px-3 py-1.5 text-left font-medium text-[#6b7280]">Dates</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {d.assigned.map((a: any, i: number) => (
+                                  <tr key={i} className="border-b border-[#f3f4f6] last:border-0">
+                                    <td className="px-3 py-1.5 font-medium text-[#111827]">{a.roomName || "-"}</td>
+                                    <td className="px-3 py-1.5 text-[#6b7280]">{a.roomTypeName || "-"}</td>
+                                    <td className="px-3 py-1.5 text-[#6b7280]">{a.startDate} ~ {a.endDate}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
                           </div>
-                        )}
-                        {d.sourceName && (
-                          <div><span className="font-medium text-[#111827]">Source:</span> {d.sourceName}</div>
                         )}
                       </div>
                     ) : (
