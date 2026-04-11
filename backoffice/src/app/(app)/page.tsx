@@ -810,7 +810,7 @@ export default function CalendarPage() {
             <div className="space-y-3 py-2">
               <div className="space-y-1.5">
                 <Label>Guide *</Label>
-                <Select value={dayoffEditData.guide_id} onValueChange={(v) => setDayoffEditData((p) => p ? { ...p, guide_id: v } : p)}>
+                <Select value={dayoffEditData.guide_id} onValueChange={(v) => setDayoffEditData((p) => p ? { ...p, guide_id: v ?? "" } : p)}>
                   <SelectTrigger>
                     <span data-slot="select-value" className="flex flex-1 text-left text-sm">
                       {dayoffEditData.guide_id && guides.length > 0
