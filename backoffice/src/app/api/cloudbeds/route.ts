@@ -27,8 +27,9 @@ async function getHotels(apiKey: string, baseUrl: string): Promise<{ propertyID:
     });
     const data = await res.json();
     if (data.success && data.data?.length > 0) {
-      cachedHotels = data.data.map((h: any) => ({ propertyID: String(h.propertyID), propertyName: h.propertyName }));
-      return cachedHotels;
+      const hotels = data.data.map((h: any) => ({ propertyID: String(h.propertyID), propertyName: h.propertyName }));
+      cachedHotels = hotels;
+      return hotels;
     }
   } catch {}
   return [];
