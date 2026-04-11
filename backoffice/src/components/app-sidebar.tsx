@@ -8,6 +8,7 @@ import {
   Compass, UserCheck, Package, Tag, CreditCard, Code2, UserCog,
   MessageSquare, Bot, Database, Waves,
 } from "lucide-react";
+import { useSidebar } from "./sidebar-context";
 
 const transactionItems = [
   { title: "Calendar",  href: "/",         icon: CalendarDays },
@@ -44,6 +45,7 @@ export function AppSidebar({ username }: { username: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const supabase = createClient();
+  const { collapsed, toggle } = useSidebar();
 
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -88,8 +90,35 @@ export function AppSidebar({ username }: { username: string }) {
     router.push("/login");
   }
 
+  function renderSection(label: string, items: typeof transactionItems) {
+    return (
+      <div className="mb-6">
+        <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-white/70">
+          {label}
+        </p>
+        <ul className="space-y-1">
+          {items.map((item) => (
+            <li key={item.href}>
+              <a
+                href={item.href}
+                className={`flex items-center gap-3 rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
+                  isActive(item.href)
+                    ? "bg-white/25 text-white font-semibold"
+                    : "text-white/70 hover:bg-white/15 hover:text-white"
+                }`}
+              >
+                <item.icon className="h-4 w-4 shrink-0" />
+                {item.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+
   return (
-    <aside className="fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col bg-[#74a2b4]">
+    <aside className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col bg-[#74a2b4] transition-transform duration-300 ${collapsed ? "-translate-x-full" : "translate-x-0"}`}>
       {/* Logo + Notification Bell */}
       <div className="flex h-[60px] items-center justify-between border-b border-white/20 px-5">
         <div className="flex items-center gap-3">
@@ -168,77 +197,9 @@ export function AppSidebar({ username }: { username: string }) {
 
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto px-3 py-4">
-        {/* Transactions */}
-        <div className="mb-6">
-          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-white/70">
-            Transactions
-          </p>
-          <ul className="space-y-1">
-            {transactionItems.map((item) => (
-              <li key={item.href}>
-                <a
-                  href={item.href}
-                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
-                    isActive(item.href)
-                      ? "bg-white/25 text-white font-semibold"
-                      : "text-white/70 hover:bg-white/15 hover:text-white"
-                  }`}
-                >
-                  <item.icon className="h-4 w-4 shrink-0" />
-                  {item.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        {/* Masters */}
-        <div className="mb-6">
-          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-white/70">
-            Masters
-          </p>
-          <ul className="space-y-1">
-            {masterItems.map((item) => (
-              <li key={item.href}>
-                <a
-                  href={item.href}
-                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
-                    isActive(item.href)
-                      ? "bg-white/25 text-white font-semibold"
-                      : "text-white/70 hover:bg-white/15 hover:text-white"
-                  }`}
-                >
-                  <item.icon className="h-4 w-4 shrink-0" />
-                  {item.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        {/* AI & Knowledge Base */}
-        <div>
-          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-white/70">
-            AI Chatbot
-          </p>
-          <ul className="space-y-1">
-            {aiItems.map((item) => (
-              <li key={item.href}>
-                <a
-                  href={item.href}
-                  className={`flex items-center gap-3 rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
-                    isActive(item.href)
-                      ? "bg-white/25 text-white font-semibold"
-                      : "text-white/70 hover:bg-white/15 hover:text-white"
-                  }`}
-                >
-                  <item.icon className="h-4 w-4 shrink-0" />
-                  {item.title}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
+        {renderSection("Transactions", transactionItems)}
+        {renderSection("Masters", masterItems)}
+        {renderSection("AI Chatbot", aiItems)}
       </nav>
 
       {/* Footer */}

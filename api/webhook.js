@@ -171,6 +171,15 @@ async function handleEvent(event, client) {
     getKeywords(),
   ]);
 
+  // 確保 user_status row 存在 + 更新 LINE 顯示名稱
+  const displayName = await getDisplayName(client, userId);
+  if (displayName && displayName !== "未知客人") {
+    await supabase.from("user_status").upsert({
+      line_user_id: userId,
+      display_name: displayName,
+    }, { onConflict: "line_user_id" });
+  }
+
   // --- 真人客服模式 ---
   if (status === "human") {
     // 客服人員說了切回 AI 的關鍵字

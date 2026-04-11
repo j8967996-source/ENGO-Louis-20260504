@@ -4,12 +4,28 @@
     {
       "src": "api/webhook.js",
       "use": "@vercel/node"
+    },
+    {
+      "src": "api/create-draft-booking.js",
+      "use": "@vercel/node"
+    },
+    {
+      "src": "api/send-quote.js",
+      "use": "@vercel/node"
     }
   ],
   "routes": [
     {
       "src": "/api/webhook",
       "dest": "api/webhook.js"
+    },
+    {
+      "src": "/api/create-draft-booking",
+      "dest": "api/create-draft-booking.js"
+    },
+    {
+      "src": "/api/send-quote",
+      "dest": "api/send-quote.js"
     }
   ]
 }

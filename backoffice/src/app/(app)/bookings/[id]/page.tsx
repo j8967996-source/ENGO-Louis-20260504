@@ -38,6 +38,7 @@ export interface BookingData {
   status: string;
   created_by: string | null;
   is_custom: boolean;
+  line_user_id: string | null;
   tour_types: { id: string; code: string; name: string } | null;
   groups: { id: string; group_number: string } | null;
   booking_guides: {
@@ -59,6 +60,7 @@ export default function BookingDetailPage() {
   const [loading, setLoading] = useState(!isNew);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [sendingQuote, setSendingQuote] = useState(false);
 
   useEffect(() => {
     if (!isNew) fetchBooking();
@@ -86,6 +88,29 @@ export default function BookingDetailPage() {
     const { error } = await supabase.from("bookings").update({ status: newStatus }).eq("id", id);
     if (error) toast.error(error.message);
     else setBooking({ ...booking, status: newStatus });
+  }
+
+  async function sendQuote() {
+    if (!booking || sendingQuote) return;
+    setSendingQuote(true);
+    try {
+      const res = await fetch("/api/quote/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ booking_id: booking.id }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success("報價已送出給客人！");
+        setBooking({ ...booking, status: "quoted" });
+      } else {
+        toast.error(data.error || "送出失敗");
+      }
+    } catch {
+      toast.error("送出失敗");
+    } finally {
+      setSendingQuote(false);
+    }
   }
 
   async function handleDelete() {
@@ -118,14 +143,19 @@ export default function BookingDetailPage() {
           </h1>
           {booking && (() => {
             const today = new Date().toISOString().slice(0, 10);
-            const isManual = booking.status === "completed" || booking.status === "cancelled";
-            const displayStatus = isManual
-              ? booking.status
-              : today >= booking.start_date ? "ongoing" : "open";
+            const st = booking.status;
+            const displayStatus =
+              st === "draft" ? "draft" :
+              st === "quoted" ? "quoted" :
+              st === "completed" ? "completed" :
+              st === "cancelled" ? "cancelled" :
+              today >= booking.start_date ? "ongoing" : "open";
             const badgeClass =
+              displayStatus === "draft"     ? "bg-gray-100 text-gray-600 hover:bg-gray-200 border-transparent" :
+              displayStatus === "quoted"    ? "bg-purple-100 text-purple-700 hover:bg-purple-200 border-transparent" :
               displayStatus === "completed" ? "bg-green-100 text-green-700 hover:bg-green-200 border-transparent" :
-              displayStatus === "cancelled"  ? "bg-red-100 text-red-600 hover:bg-red-200 border-transparent" :
-              displayStatus === "ongoing"    ? "bg-amber-100 text-amber-700 hover:bg-amber-200 border-transparent" :
+              displayStatus === "cancelled" ? "bg-red-100 text-red-600 hover:bg-red-200 border-transparent" :
+              displayStatus === "ongoing"   ? "bg-amber-100 text-amber-700 hover:bg-amber-200 border-transparent" :
               "bg-[#74a2b4] text-white hover:bg-[#628d9e] border-transparent";
             return (
               <DropdownMenu>
@@ -137,16 +167,23 @@ export default function BookingDetailPage() {
                     </Badge>
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-40">
-                  <DropdownMenuItem onClick={() => handleStatusChange("completed")} className={booking.status === "completed" ? "font-semibold" : ""}>
-                    ✓ completed
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => handleStatusChange("cancelled")} className={booking.status === "cancelled" ? "font-semibold" : "text-red-500"}>
+                <DropdownMenuContent align="start" className="w-44">
+                  {st === "draft" && (
+                    <DropdownMenuItem onClick={() => handleStatusChange("open")} className="text-[#74a2b4]">
+                      ✓ 確認接單 (open)
+                    </DropdownMenuItem>
+                  )}
+                  {(st === "draft" || st === "open" || st === "quoted") && (
+                    <DropdownMenuItem onClick={() => handleStatusChange("completed")} className={st === "completed" ? "font-semibold" : ""}>
+                      ✓ completed
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onClick={() => handleStatusChange("cancelled")} className={st === "cancelled" ? "font-semibold" : "text-red-500"}>
                     ✕ cancelled
                   </DropdownMenuItem>
-                  {isManual && (
+                  {(st === "completed" || st === "cancelled") && (
                     <DropdownMenuItem onClick={() => handleStatusChange("open")} className="text-[#6b7280]">
-                      ↩ revert to auto
+                      ↩ revert to open
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
@@ -156,6 +193,16 @@ export default function BookingDetailPage() {
         </div>
         {!isNew && booking && (
           <div className="flex items-center gap-2">
+            {booking.line_user_id && (booking.status === "draft" || booking.status === "open") && (
+              <Button
+                size="sm"
+                disabled={sendingQuote}
+                onClick={sendQuote}
+                className="bg-purple-600 hover:bg-purple-700 text-white text-xs"
+              >
+                {sendingQuote ? "送出中..." : "確認報價"}
+              </Button>
+            )}
             <a
               href={`/api/pdf/${booking.id}?type=invoice`}
               target="_blank"

@@ -1,6 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
+import { SidebarProvider } from "@/components/sidebar-context";
+import { MainContent } from "@/components/main-content";
 import { Toaster } from "@/components/ui/sonner";
 
 export default async function AppLayout({
@@ -30,19 +32,10 @@ export default async function AppLayout({
   }
 
   return (
-    <>
+    <SidebarProvider>
       <AppSidebar username={username} />
-      <div className="ml-[260px] flex h-screen flex-col">
-        {/* Top bar */}
-        <header className="flex h-[60px] shrink-0 items-center border-b border-border bg-white/90 px-6">
-          <h2 className="text-[15px] font-semibold text-foreground">
-            El Nido Go
-          </h2>
-        </header>
-        {/* Page content */}
-        <main className="p-6">{children}</main>
-      </div>
+      <MainContent>{children}</MainContent>
       <Toaster />
-    </>
+    </SidebarProvider>
   );
 }
