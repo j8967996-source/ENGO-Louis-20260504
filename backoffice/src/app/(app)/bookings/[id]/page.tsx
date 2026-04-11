@@ -159,13 +159,11 @@ export default function BookingDetailPage() {
               "bg-[#74a2b4] text-white hover:bg-[#628d9e] border-transparent";
             return (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button className="flex items-center gap-1 rounded-full focus:outline-none">
-                    <Badge variant="secondary" className={badgeClass}>
-                      {displayStatus}
-                      <ChevronDown className="ml-1 h-3 w-3 opacity-60" />
-                    </Badge>
-                  </button>
+                <DropdownMenuTrigger className="flex items-center gap-1 rounded-full focus:outline-none">
+                  <Badge variant="secondary" className={badgeClass}>
+                    {displayStatus}
+                    <ChevronDown className="ml-1 h-3 w-3 opacity-60" />
+                  </Badge>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-44">
                   {st === "draft" && (
