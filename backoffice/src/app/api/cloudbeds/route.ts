@@ -19,7 +19,7 @@ function getCloudbedsConfig() {
 }
 
 /** Fetch all hotels via getHotels, cached in memory */
-async function getHotels(apiKey: string, baseUrl: string) {
+async function getHotels(apiKey: string, baseUrl: string): Promise<{ propertyID: string; propertyName: string }[]> {
   if (cachedHotels) return cachedHotels;
   try {
     const res = await fetch(`${baseUrl}/getHotels`, {
