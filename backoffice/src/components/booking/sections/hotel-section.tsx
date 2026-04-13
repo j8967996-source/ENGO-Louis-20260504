@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { BedDouble, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -227,7 +228,9 @@ export function HotelSection({ bookingId }: { bookingId: string }) {
                           Sync
                         </button>
                       )}
-                      <button onClick={() => removeReservation(r.id)} className="text-xs text-red-500 hover:underline">Remove</button>
+                      <button onClick={() => removeReservation(r.id)} className="text-[#d1d5db] hover:text-red-500 transition-colors">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </TableCell>
                 </TableRow>
@@ -287,7 +290,13 @@ export function HotelSection({ bookingId }: { bookingId: string }) {
                             <div><span className="font-medium text-[#111827]">Guest:</span> {d.guestName}</div>
                           )}
                           {d.startDate && d.endDate && (
-                            <div><span className="font-medium text-[#111827]">Stay:</span> {d.startDate} ~ {d.endDate}</div>
+                            <div className="flex justify-end">
+                              <div className="flex items-center gap-1.5 rounded-full border border-[#74a2b4]/40 bg-[#74a2b4]/8 px-3 py-1">
+                                <BedDouble className="h-4 w-4 text-[#74a2b4]" />
+                                <span className="text-xs font-semibold uppercase tracking-wide text-[#74a2b4]">Stay</span>
+                                <span className="text-sm font-semibold text-[#111827]">{d.startDate} ~ {d.endDate}</span>
+                              </div>
+                            </div>
                           )}
                           {d.adults != null && (
                             <div><span className="font-medium text-[#111827]">Guests:</span> {d.adults} adult{d.adults > 1 ? "s" : ""}{d.children ? `, ${d.children} child` : ""}</div>

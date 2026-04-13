@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import {
   CalendarDays, BookOpen, Users, Map,
   Compass, UserCheck, Package, Tag, CreditCard, Code2, UserCog,
-  MessageSquare, Bot, Database, Waves,
+  MessageSquare, Bot, Database, Waves, ChevronLeft,
 } from "lucide-react";
 import { useSidebar } from "./sidebar-context";
 
@@ -45,7 +45,7 @@ export function AppSidebar({ username }: { username: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const supabase = createClient();
-  const { collapsed, toggle } = useSidebar();
+  const { collapsed, toggle, close } = useSidebar();
 
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -101,6 +101,7 @@ export function AppSidebar({ username }: { username: string }) {
             <li key={item.href}>
               <a
                 href={item.href}
+                onClick={() => { if (window.innerWidth < 768) close(); }}
                 className={`flex items-center gap-3 rounded-md px-3 py-2 text-[15px] font-medium transition-colors ${
                   isActive(item.href)
                     ? "bg-white/25 text-white font-semibold"
@@ -130,7 +131,8 @@ export function AppSidebar({ username }: { username: string }) {
             <p className="text-[11px] text-white/60">Back Office</p>
           </div>
         </div>
-        {/* Notification Bell */}
+        {/* Notification Bell + Collapse Arrow */}
+        <div className="flex items-center gap-1">
         <div className="relative">
           <button
             onClick={() => setShowNotifications(!showNotifications)}
@@ -192,6 +194,15 @@ export function AppSidebar({ username }: { username: string }) {
               </div>
             </div>
           )}
+        </div>
+          {/* Collapse arrow */}
+          <button
+            onClick={close}
+            className="rounded-md p-1.5 text-white/70 hover:bg-white/15 hover:text-white transition-colors"
+            title="收合側邊欄"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
         </div>
       </div>
 

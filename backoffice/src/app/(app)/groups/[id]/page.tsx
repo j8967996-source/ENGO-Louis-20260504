@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Trash2, Users, CalendarDays } from "lucide-react";
+import { Trash2, Users, CalendarDays, BedDouble } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -37,6 +37,7 @@ interface GuestRow {
   name_zh: string | null;
   age: number | null;
   birthday: string | null;
+  gender: string | null;
 }
 
 interface HotelReservation {
@@ -56,6 +57,8 @@ interface BookingSummary {
   is_custom: boolean;
   guest_count: number;
   balance: number;
+  revenue: number;
+  payment: number;
   flights: { type: string; flight_date: string; flight_time: string | null; departure_airport: string; arrival_airport: string }[];
   guests: GuestRow[];
   hotelReservations: HotelReservation[];
@@ -164,7 +167,7 @@ export default function GroupDetailPage() {
     const summaries: BookingSummary[] = [];
     for (const b of bks) {
       const [guestRes, flightRes, folioRes, hotelRes] = await Promise.all([
-        supabase.from("guests").select("id, name_en, name_zh, age, birthday").eq("booking_id", b.id).eq("is_cancelled", false).order("name_en"),
+        supabase.from("guests").select("id, name_en, name_zh, age, birthday, gender").eq("booking_id", b.id).eq("is_cancelled", false).order("name_en"),
         supabase.from("flights").select("type, flight_date, flight_time, departure_airport, arrival_airport").eq("booking_id", b.id).order("flight_date"),
         supabase.from("folio_lines").select("type, amount, status").eq("booking_id", b.id).eq("status", "posted"),
         supabase.from("hotel_reservations").select("id, cloudbed_reservation_id, reservation_data").eq("booking_id", b.id),
@@ -175,6 +178,8 @@ export default function GroupDetailPage() {
         ...b,
         guest_count: guestRes.data?.length || 0,
         balance: revenue - payment,
+        revenue,
+        payment,
         flights: (flightRes.data as any[]) || [],
         guests: (guestRes.data as GuestRow[]) || [],
         hotelReservations: (hotelRes.data as HotelReservation[]) || [],
@@ -379,7 +384,7 @@ export default function GroupDetailPage() {
                                 </span>
                               )}
                             </div>
-                            {b.balance > 0 ? (
+                            {b.revenue === 0 && b.payment === 0 ? null : b.balance > 0 ? (
                               <button
                                 onClick={() => openQuickPayment(b)}
                                 className="rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1 text-sm font-semibold text-amber-600 hover:bg-amber-100 transition-colors"
@@ -399,21 +404,32 @@ export default function GroupDetailPage() {
                                 <th className="px-2 py-1.5 text-left text-xs font-medium text-[#6b7280] w-6">#</th>
                                 <th className="px-2 py-1.5 text-left text-xs font-medium text-[#6b7280] w-36">English Name</th>
                                 <th className="px-2 py-1.5 text-left text-xs font-medium text-[#6b7280] w-24">Chinese Name</th>
+                                <th className="px-2 py-1.5 text-center text-xs font-medium text-[#6b7280] w-10">Sex</th>
                                 <th className="px-2 py-1.5 text-center text-xs font-medium text-[#6b7280] w-10">Age</th>
+                                <th className="px-2 py-1.5 text-left text-xs font-medium text-[#6b7280] w-24">Birthday</th>
                               </tr>
                             </thead>
                             <tbody>
                               {b.guests.length === 0 ? (
-                                <tr><td colSpan={4} className="px-3 py-4 text-center text-xs text-muted-foreground">No guests added</td></tr>
+                                <tr><td colSpan={6} className="px-3 py-4 text-center text-xs text-muted-foreground">No guests added</td></tr>
                               ) : b.guests.map((g, idx) => (
                                 <tr key={g.id} className={`border-b border-[#f3f4f6] ${idx % 2 === 0 ? "" : "bg-[#fafafa]"}`}>
                                   <td className="px-3 py-2 text-xs text-[#9ca3af]">{idx + 1}</td>
-                                  <td className="px-3 py-2 font-medium">
-                                    {g.name_en}
-                                    {g.birthday && <span className="ml-1.5 text-[10px] text-[#f59e0b]">🎂 {g.birthday.slice(5)}</span>}
-                                  </td>
+                                  <td className="px-3 py-2 font-medium">{g.name_en}</td>
                                   <td className="px-3 py-2 text-[#6b7280]">{g.name_zh || "-"}</td>
+                                  <td className="px-3 py-2 text-center">
+                                    {g.gender === "M"
+                                      ? <span className="text-xs font-medium text-blue-500">M</span>
+                                      : g.gender === "F"
+                                      ? <span className="text-xs font-medium text-pink-400">F</span>
+                                      : <span className="text-xs text-[#9ca3af]">-</span>}
+                                  </td>
                                   <td className="px-3 py-2 text-center text-[#6b7280]">{g.age ?? "-"}</td>
+                                  <td className="px-3 py-2 text-[#6b7280]">
+                                    {g.birthday
+                                      ? <span>{g.birthday} <span className="text-[10px] text-[#f59e0b]">🎂</span></span>
+                                      : "-"}
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>
@@ -421,21 +437,26 @@ export default function GroupDetailPage() {
                         </div>
                         {/* Hotel Reservations */}
                         {b.hotelReservations.some((hr) => hr.reservation_data?.assigned?.length) && (
-                          <div className="border-t border-[#e5e7eb]">
-                            {b.hotelReservations.filter((hr) => hr.reservation_data?.assigned?.length).map((hr) => {
+                          <div className="border-t border-[#e5e7eb] px-4 py-3 space-y-2">
+                            {b.hotelReservations.filter((hr) => hr.reservation_data?.assigned?.length).sort((a, b) => (a.reservation_data?.startDate || "").localeCompare(b.reservation_data?.startDate || "")).map((hr) => {
                               const d = hr.reservation_data;
                               return (
-                                <div key={hr.id} className="px-4 py-2">
-                                  <div className="flex items-center gap-2 mb-1.5">
-                                    <span className="text-xs font-semibold text-[#374151]">{d.propertyName || "Hotel"}</span>
-                                    <span className="text-[10px] text-[#9ca3af]">{d.startDate} ~ {d.endDate}</span>
-                                  </div>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {d.assigned.map((a: any, i: number) => (
-                                      <span key={i} className="rounded-md border border-[#74a2b4]/20 bg-[#f0f7fa] px-2 py-0.5 text-[11px] font-medium text-[#74a2b4]">
-                                        {a.roomName}
-                                      </span>
-                                    ))}
+                                <div key={hr.id} className="flex items-start gap-3 rounded-lg border border-[#e5e7eb] bg-[#f9fafb] px-3 py-2">
+                                  <BedDouble className="mt-0.5 h-4 w-4 shrink-0 text-[#74a2b4]" />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-xs font-semibold text-[#111827]">{d.propertyName || "Hotel"}</span>
+                                      {d.startDate && d.endDate && (
+                                        <span className="text-xs font-semibold text-[#74a2b4] shrink-0">{d.startDate} ~ {d.endDate}</span>
+                                      )}
+                                    </div>
+                                    <div className="mt-1.5 flex flex-wrap gap-1">
+                                      {d.assigned.map((a: any, i: number) => (
+                                        <span key={i} className="rounded border border-[#74a2b4]/20 bg-white px-1.5 py-0.5 text-[11px] font-medium text-[#74a2b4]">
+                                          {a.roomName}
+                                        </span>
+                                      ))}
+                                    </div>
                                   </div>
                                 </div>
                               );
