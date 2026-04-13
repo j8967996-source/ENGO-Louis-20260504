@@ -42,9 +42,19 @@ export default function BookingsListPage() {
       .select(
         "id, booking_number, start_date, end_date, representative_name, representative_contact, status, tour_types(code, name), groups(group_number), booking_guides(role, guides(name))"
       )
-      .order("start_date", { ascending: true });
-    if (error) toast.error(error.message);
-    else setBookings((data as unknown as Booking[]) || []);
+      .order("start_date", { ascending: true })
+      .order("booking_number", { ascending: true });
+    if (error) { toast.error(error.message); }
+    else {
+      const sorted = (data || []).slice().sort((a: any, b: any) => {
+        const aComp = a.status === "completed" ? 1 : 0;
+        const bComp = b.status === "completed" ? 1 : 0;
+        if (aComp !== bComp) return aComp - bComp;
+        if (a.start_date !== b.start_date) return a.start_date.localeCompare(b.start_date);
+        return a.booking_number.localeCompare(b.booking_number);
+      });
+      setBookings(sorted as unknown as Booking[]);
+    }
     setLoading(false);
   }
 

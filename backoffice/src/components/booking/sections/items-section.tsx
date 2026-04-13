@@ -2,9 +2,17 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { DatePicker } from "@/components/ui/date-picker";
-import { Trash2, Pencil, Plus } from "lucide-react";
+import { Trash2, Pencil, Plus, GripVertical } from "lucide-react";
+import {
+  DndContext, DragEndEvent, PointerSensor, useSensor, useSensors, closestCenter,
+} from "@dnd-kit/core";
+import {
+  SortableContext, useSortable, verticalListSortingStrategy, arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -25,7 +33,80 @@ interface OrderItem {
   total_price: number;
   is_template_item: boolean;
   notes: string | null;
+  sort_order: number | null;
   service_items: { code: string; name: string; color: string; unit_type: string; category: string | null } | null;
+}
+
+function SortableItemRow({ id, children, isFirst, dayNum, date, rowSpanCount }: {
+  id: string;
+  children: React.ReactNode;
+  isFirst: boolean;
+  dayNum: number | null;
+  date: string;
+  rowSpanCount: number;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.4 : 1,
+    position: isDragging ? "relative" as const : undefined,
+    zIndex: isDragging ? 10 : undefined,
+  };
+  return (
+    <TableRow ref={setNodeRef} style={style}>
+      <TableCell className="w-6 px-1 py-0 border-r border-[#f3f4f6]">
+        <button {...attributes} {...listeners} className="cursor-grab p-1 text-[#d1d5db] hover:text-[#9ca3af] active:cursor-grabbing">
+          <GripVertical className="h-3.5 w-3.5" />
+        </button>
+      </TableCell>
+      {isFirst && (
+        <TableCell rowSpan={rowSpanCount} className="border-r border-[#f3f4f6] align-top">
+          {dayNum != null && <span className="block text-xs font-semibold text-[#374151]">Day {dayNum}</span>}
+          <span className="block text-xs text-[#9ca3af]">{date}</span>
+        </TableCell>
+      )}
+      {children}
+    </TableRow>
+  );
+}
+
+function NoteCell({ note }: { note: string }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const preview = note.length > 30 ? note.slice(0, 30) + "…" : note;
+
+  function copy() {
+    navigator.clipboard.writeText(note);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <div className="relative inline-block">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="max-w-[160px] truncate text-left text-xs text-[#6b7280] hover:text-[#111827] underline decoration-dotted"
+        title={note}
+      >
+        {preview}
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div className="absolute left-0 top-6 z-50 w-72 rounded-xl border border-[#e5e7eb] bg-white p-3 shadow-lg">
+            <p className="whitespace-pre-wrap text-xs text-[#374151] leading-relaxed">{note}</p>
+            <button
+              onClick={copy}
+              className="mt-2 rounded-md bg-[#f3f4f6] px-2.5 py-1 text-xs font-medium text-[#374151] hover:bg-[#e5e7eb]"
+            >
+              {copied ? "✓ Copied" : "Copy"}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 interface ServiceItem {
@@ -55,16 +136,46 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
   const [selectedService, setSelectedService] = useState<ServiceItem | null>(null);
   const [serviceSearch, setServiceSearch] = useState("");
 
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+
   const fetchItems = useCallback(async () => {
-    const { data } = await supabase
+    // Try with sort_order first, fall back if column doesn't exist yet
+    let { data, error } = await supabase
       .from("order_items")
       .select("*, service_items(code, name, color, unit_type, category)")
       .eq("booking_id", booking.id)
       .order("service_date")
+      .order("sort_order")
       .order("created_at");
+    if (error) {
+      // sort_order column may not exist yet — fall back
+      ({ data } = await supabase
+        .from("order_items")
+        .select("*, service_items(code, name, color, unit_type, category)")
+        .eq("booking_id", booking.id)
+        .order("service_date")
+        .order("created_at"));
+    }
     setItems((data as unknown as OrderItem[]) || []);
     setFetchDone(true);
   }, [booking.id]);
+
+  async function handleDragEnd(event: DragEndEvent, dateItems: OrderItem[]) {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIdx = dateItems.findIndex((i) => i.id === active.id);
+    const newIdx = dateItems.findIndex((i) => i.id === over.id);
+    const reordered = arrayMove(dateItems, oldIdx, newIdx);
+    // Optimistic update
+    setItems((prev) => {
+      const others = prev.filter((i) => i.service_date !== dateItems[0].service_date);
+      return [...others, ...reordered].sort((a, b) => a.service_date.localeCompare(b.service_date));
+    });
+    // Persist sort_order
+    await Promise.all(reordered.map((item, idx) =>
+      supabase.from("order_items").update({ sort_order: idx } as any).eq("id", item.id)
+    ));
+  }
 
   const [revenueTxCodeId, setRevenueTxCodeId] = useState<string | null>(null);
 
@@ -304,6 +415,7 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
       <Table>
         <TableHeader>
           <TableRow>
+            <TableHead className="w-6" />
             <TableHead className="w-[120px]">Date</TableHead>
             <TableHead className="w-[300px]">Service</TableHead>
             <TableHead className="w-[80px]">Qty</TableHead>
@@ -315,45 +427,47 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
         </TableHeader>
         <TableBody>
           {items.length === 0 ? (
-            <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground">No items</TableCell></TableRow>
+            <TableRow><TableCell colSpan={8} className="text-center text-muted-foreground">No items</TableCell></TableRow>
           ) : Object.entries(dateGroups).sort(([a], [b]) => a.localeCompare(b)).map(([date, dayItems]) => {
             const dayNum = booking.start_date
               ? Math.round((new Date(date).getTime() - new Date(booking.start_date).getTime()) / 86400000) + 1
               : null;
-            return dayItems.map((item, idx) => (
-              <TableRow key={item.id}>
-                {idx === 0 && (
-                  <TableCell rowSpan={dayItems.length} className="border-r border-[#f3f4f6] align-top">
-                    {dayNum != null && (
-                      <span className="block text-xs font-semibold text-[#374151]">Day {dayNum}</span>
-                    )}
-                    <span className="block text-xs text-[#9ca3af]">{date}</span>
-                  </TableCell>
-                )}
-                <TableCell>
-                  <span className="flex items-center gap-2">
-                    <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.service_items?.color || "#6B7280" }} />
-                    {item.service_items?.category && <span className="text-[10px] font-medium uppercase tracking-wide text-[#9ca3af]">{item.service_items.category} ·</span>}
-                    <span className="text-sm">{item.service_items?.name}</span>
-                    {item.is_template_item && <span className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-[10px] text-[#9ca3af]">TPL</span>}
-                  </span>
-                </TableCell>
-                <TableCell className="text-sm">{item.quantity} {item.service_items?.unit_type}</TableCell>
-                <TableCell className="text-right text-sm">{Number(item.unit_price).toLocaleString()}</TableCell>
-                <TableCell className="text-right text-sm font-medium">{Number(item.total_price).toLocaleString()}</TableCell>
-                <TableCell className="text-xs text-[#6b7280]">{item.notes || ""}</TableCell>
-                <TableCell>
-                  <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="sm" onClick={() => openEdit(item)}>
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-600 hover:bg-red-50" onClick={() => handleDelete(item)}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ));
+            return (
+              <DndContext key={date} sensors={sensors} collisionDetection={closestCenter}
+                onDragEnd={(e) => handleDragEnd(e, dayItems)}>
+                <SortableContext items={dayItems.map((i) => i.id)} strategy={verticalListSortingStrategy}>
+                  {dayItems.map((item, idx) => (
+                    <SortableItemRow key={item.id} id={item.id} isFirst={idx === 0}
+                      dayNum={dayNum} date={date} rowSpanCount={dayItems.length}>
+                      <TableCell>
+                        <span className="flex items-center gap-2">
+                          <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.service_items?.color || "#6B7280" }} />
+                          {item.service_items?.category && <span className="text-[10px] font-medium uppercase tracking-wide text-[#9ca3af]">{item.service_items.category} ·</span>}
+                          <span className="text-sm">{item.service_items?.name}</span>
+                          {item.is_template_item && <span className="rounded bg-[#f3f4f6] px-1.5 py-0.5 text-[10px] text-[#9ca3af]">TPL</span>}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-sm">{item.quantity} {item.service_items?.unit_type}</TableCell>
+                      <TableCell className="text-right text-sm">{Number(item.unit_price).toLocaleString()}</TableCell>
+                      <TableCell className="text-right text-sm font-medium">{Number(item.total_price).toLocaleString()}</TableCell>
+                      <TableCell className="text-xs text-[#6b7280]">
+                        {item.notes ? <NoteCell note={item.notes} /> : ""}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1">
+                          <Button variant="ghost" size="sm" onClick={() => openEdit(item)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button variant="ghost" size="sm" className="text-red-400 hover:text-red-600 hover:bg-red-50" onClick={() => handleDelete(item)}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </SortableItemRow>
+                  ))}
+                </SortableContext>
+              </DndContext>
+            );
           })}
         </TableBody>
       </Table>
@@ -448,8 +562,13 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
                       value={editing.quantity ?? ""}
                       placeholder="1"
                       onChange={(e) => {
-                        const q = parseFloat(e.target.value) || 1;
-                        setEditing((p) => p ? { ...p, quantity: q, total_price: q * (p.unit_price || 0) } : p);
+                        const raw = e.target.value;
+                        if (raw === "") {
+                          setEditing((p) => p ? { ...p, quantity: undefined as any, total_price: 0 } : p);
+                        } else {
+                          const q = parseFloat(raw);
+                          if (!isNaN(q)) setEditing((p) => p ? { ...p, quantity: q, total_price: q * (p.unit_price || 0) } : p);
+                        }
                       }}
                     />
                   </div>
@@ -472,10 +591,12 @@ export function ItemsSection({ booking }: { booking: BookingData }) {
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-xs">Notes</Label>
-                  <Input
+                  <Textarea
+                    rows={4}
                     value={editing.notes || ""}
                     onChange={(e) => setEditing((p) => p ? { ...p, notes: e.target.value } : p)}
-                    placeholder="e.g. Weather cancelled, guest opted out"
+                    placeholder="貼上任何格式的內容..."
+                    className="font-mono text-xs resize-none"
                   />
                 </div>
               </div>

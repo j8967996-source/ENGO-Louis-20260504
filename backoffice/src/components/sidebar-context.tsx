@@ -1,21 +1,34 @@
 "use client";
 
-import { createContext, useContext, useState, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, ReactNode } from "react";
 
 interface SidebarContextType {
   collapsed: boolean;
   toggle: () => void;
+  close: () => void;
 }
 
 const SidebarContext = createContext<SidebarContextType>({
-  collapsed: false,
+  collapsed: true,
   toggle: () => {},
+  close: () => {},
 });
 
 export function SidebarProvider({ children }: { children: ReactNode }) {
-  const [collapsed, setCollapsed] = useState(false);
+  // Default collapsed on mobile, open on desktop
+  const [collapsed, setCollapsed] = useState(true);
+
+  useEffect(() => {
+    const isMobile = window.innerWidth < 768;
+    setCollapsed(isMobile);
+  }, []);
+
   return (
-    <SidebarContext.Provider value={{ collapsed, toggle: () => setCollapsed((c) => !c) }}>
+    <SidebarContext.Provider value={{
+      collapsed,
+      toggle: () => setCollapsed((c) => !c),
+      close: () => setCollapsed(true),
+    }}>
       {children}
     </SidebarContext.Provider>
   );
