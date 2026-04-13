@@ -35,6 +35,7 @@ interface CalendarEntry {
   type: "booking" | "group";
   group_id?: string | null;
   is_custom?: boolean;
+  custom_type?: string | null;
   guides: { guide: { name: string; calendar_color: string }; role: string }[];
 }
 
@@ -133,7 +134,7 @@ export default function CalendarPage() {
       supabase
         .from("bookings")
         .select(
-          "id, booking_number, start_date, end_date, representative_name, representative_contact, tour_type_id, group_id, is_custom, tour_types(code, name), booking_guides(role, guides(name, calendar_color))"
+          "id, booking_number, start_date, end_date, representative_name, representative_contact, tour_type_id, group_id, is_custom, custom_type, tour_types(code, name), booking_guides(role, guides(name, calendar_color))"
         )
         .or(`and(start_date.lte.${endOfMonth},end_date.gte.${startOfMonth})`),
       supabase
@@ -162,6 +163,7 @@ export default function CalendarPage() {
       type: "booking" as const,
       group_id: b.group_id,
       is_custom: b.is_custom,
+      custom_type: b.custom_type,
       guides: (b.booking_guides || []).map((bg: any) => ({
         guide: bg.guides,
         role: bg.role,
@@ -561,7 +563,7 @@ export default function CalendarPage() {
                               {isStart && (
                                 <span className="truncate">
                                   {entry.type === "group" ? "★ " : ""}
-                                  {entry.is_custom ? "♥ " : ""}
+                                  {entry.is_custom ? (entry.custom_type === "day_tour" ? "☀ " : "♥ ") : ""}
                                   {entry.number}
                                 </span>
                               )}
@@ -689,7 +691,7 @@ export default function CalendarPage() {
                 {flightPopoverData.map((f) => (
                   <div key={f.id} className="space-y-0.5">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-medium text-[#111827]">{f.type === "arrival" ? "✈ Arrival" : "✈ Departure"}</span>
+                      <span className="font-medium text-[#111827]">{f.type === "pickup" ? "✈ Arrival" : "✈ Departure"}</span>
                       <span className="text-[#6b7280]">{f.flight_date}{f.flight_time ? ` ${f.flight_time}` : ""}</span>
                     </div>
                     <div className="text-[11px] text-[#6b7280]">{f.departure_airport} → {f.arrival_airport}</div>
@@ -733,8 +735,12 @@ export default function CalendarPage() {
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold text-[#111827]">{popover.entry.number}</span>
               {popover.entry.is_custom ? (
-                <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-600">
-                  ♥ Private
+                <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                  popover.entry.custom_type === "day_tour"
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-600"
+                    : "border-amber-300 bg-amber-50 text-amber-600"
+                }`}>
+                  {popover.entry.custom_type === "day_tour" ? "☀ Day Tour" : "♥ Private"}
                 </span>
               ) : (
                 <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${popover.entry.type === "group" ? "bg-[#74a2b4]/20 text-[#74a2b4]" : "bg-[#f3f4f6] text-[#6b7280]"}`}>

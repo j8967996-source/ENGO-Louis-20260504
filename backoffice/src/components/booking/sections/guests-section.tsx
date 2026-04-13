@@ -145,6 +145,37 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
       }).filter((g) => g.name_en.length > 0 || !!g.name_zh);
     }
 
+    // ── Format 3: "中文 English(M/F)\nYYYY.MM.DD(age)" blocks ───────────
+    // Detect by (F) or (M) gender marker in the text
+    if (/\([MF]\)/i.test(trimmed)) {
+      const blocks = trimmed.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+      return blocks.flatMap((block) => {
+        const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+        if (lines.length < 1) return [];
+
+        // Line 1: 丁尹茜 Ting,Yin-Chien(F)  or  吳婕安Wu,Jie-An(F)
+        const line1 = lines[0];
+        const line1Match = line1.match(/^([\u4e00-\u9fff]+)\s*([A-Za-z][^(]*)\(([MFmf])\)/);
+        if (!line1Match) return [];
+        const name_zh = line1Match[1].trim();
+        const name_en = line1Match[2].trim().replace(/\s*,\s*/g, ",").replace(/\s+-\s+/g, "-").toUpperCase();
+        const gender = line1Match[3].toUpperCase() as "M" | "F";
+
+        // Line 2: 1996.05.19(30)
+        let birthday: string | null = null;
+        let age: number | null = null;
+        if (lines[1]) {
+          const line2Match = lines[1].match(/(\d{4})[.\-](\d{1,2})[.\-](\d{1,2})\((\d+)\)/);
+          if (line2Match) {
+            birthday = `${line2Match[1]}-${line2Match[2].padStart(2, "0")}-${line2Match[3].padStart(2, "0")}`;
+            age = parseInt(line2Match[4]);
+          }
+        }
+
+        return [{ name_en, name_zh, gender, birthday, age }];
+      }).filter((g) => g.name_en.length > 0);
+    }
+
     // ── Format 1: tab-separated (English name → age → Chinese name) ──────
     return text.split("\n")
       .map((line) => line.trim())
@@ -327,11 +358,13 @@ export function GuestsSection({ bookingId }: { bookingId: string }) {
           <DialogHeader><DialogTitle>Bulk Import Guests</DialogTitle></DialogHeader>
           <div className="space-y-3 py-2">
             <p className="text-xs text-[#6b7280] space-y-1">
-              支援兩種格式，自動辨識：<br />
+              支援三種格式，自動辨識：<br />
               <span className="font-semibold text-[#374151]">① 試算表格式</span>（Tab 分隔，每行一人）<br />
               <span className="font-mono text-[#111827]">英文姓名 → 年齡 → 中文姓名</span><br />
               <span className="font-semibold text-[#374151]">② 問卷格式</span>（含「：」的標籤，空行分隔每人）<br />
-              <span className="font-mono text-[#111827]">中文姓名：⋯ / 英文拼音：⋯ / 生日：⋯</span>
+              <span className="font-mono text-[#111827]">中文姓名：⋯ / 英文拼音：⋯ / 生日：⋯</span><br />
+              <span className="font-semibold text-[#374151]">③ 名單格式</span>（空行分隔每人）<br />
+              <span className="font-mono text-[#111827]">丁尹茜 Ting,Yin-Chien(F) / 1996.05.19(30)</span>
             </p>
             <Textarea
               rows={10}
