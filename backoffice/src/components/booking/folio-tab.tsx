@@ -481,7 +481,13 @@ export function FolioTab({ booking, onRefresh }: { booking: BookingData; onRefre
             <div className="space-y-1.5">
               <Label>{modalType === "payment" ? "Payment Method *" : "Revenue Code *"}</Label>
               <Select value={form.transaction_code_id || undefined} onValueChange={(v) => setForm((p) => ({ ...p, transaction_code_id: v ?? "" }))}>
-                <SelectTrigger><SelectValue placeholder="Select..." /></SelectTrigger>
+                <SelectTrigger>
+                  <span data-slot="select-value" className="flex flex-1 text-left text-sm">
+                    {form.transaction_code_id
+                      ? (() => { const c = txCodes.find((x) => x.id === form.transaction_code_id); return c ? `${c.code} - ${c.name}` : null; })()
+                      : <span className="text-muted-foreground">Select...</span>}
+                  </span>
+                </SelectTrigger>
                 <SelectContent>
                   {(modalType === "payment" ? paymentCodes : revenueCodes).map((c) => (
                     <SelectItem key={c.id} value={c.id}>{c.code} - {c.name}</SelectItem>
