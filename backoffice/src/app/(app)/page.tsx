@@ -665,9 +665,10 @@ export default function CalendarPage() {
       {flightPopover && (
         <div
           ref={flightPopoverRef}
-          className="fixed z-50 w-[calc(100vw-2rem)] md:w-80 left-[1rem] md:left-auto rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
+          className="fixed z-50 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
           style={{
-            ...( window.innerWidth >= 768 ? { left: Math.min(flightPopover.x, window.innerWidth - 330) } : {}),
+            width: window.innerWidth < 768 ? window.innerWidth - 32 : 320,
+            left: window.innerWidth < 768 ? 16 : Math.min(flightPopover.x, window.innerWidth - 330),
             ...(flightPopover.y > window.innerHeight * 0.6
               ? { bottom: window.innerHeight - flightPopover.y + 8 }
               : { top: flightPopover.y }),
@@ -719,9 +720,10 @@ export default function CalendarPage() {
       {popover && (
         <div
           ref={popoverRef}
-          className="fixed z-50 w-[calc(100vw-2rem)] md:w-72 left-[1rem] md:left-auto rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
+          className="fixed z-50 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
           style={{
-            ...(window.innerWidth >= 768 ? { left: Math.min(popover.x, window.innerWidth - 300) } : {}),
+            width: window.innerWidth < 768 ? window.innerWidth - 32 : 288,
+            left: window.innerWidth < 768 ? 16 : Math.min(popover.x, window.innerWidth - 300),
             ...(popover.y > window.innerHeight * 0.6
               ? { bottom: window.innerHeight - popover.y + 8 }
               : { top: popover.y }),
