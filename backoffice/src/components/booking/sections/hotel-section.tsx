@@ -260,10 +260,10 @@ export function HotelSection({ bookingId }: { bookingId: string }) {
                 const d = r.reservation_data || {};
                 return (
                   <div key={r.id} className="rounded-lg border border-[#e5e7eb] p-4">
-                    <div className="flex items-center justify-between mb-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
                       <div>
                         <div className="text-sm font-semibold text-[#111827]">{d.propertyName || "Hotel"}</div>
-                        <div className="flex items-center gap-1.5 mt-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                           <span className="font-mono text-[11px] text-[#9ca3af]">{r.cloudbed_reservation_id}</span>
                           {d.status && (
                             <span className={`inline-flex rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${getStatusColor(d.status)}`}>
@@ -285,21 +285,19 @@ export function HotelSection({ bookingId }: { bookingId: string }) {
                     </div>
                     {d.guestName || d.startDate ? (
                       <div className="space-y-2">
-                        <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-[#6b7280]">
+                        <div className="space-y-1.5 text-xs text-[#6b7280]">
                           {d.guestName && (
                             <div><span className="font-medium text-[#111827]">Guest:</span> {d.guestName}</div>
                           )}
-                          {d.startDate && d.endDate && (
-                            <div className="flex justify-end">
-                              <div className="flex items-center gap-1.5 rounded-full border border-[#74a2b4]/40 bg-[#74a2b4]/8 px-3 py-1">
-                                <BedDouble className="h-4 w-4 text-[#74a2b4]" />
-                                <span className="text-xs font-semibold uppercase tracking-wide text-[#74a2b4]">Stay</span>
-                                <span className="text-sm font-semibold text-[#111827]">{d.startDate} ~ {d.endDate}</span>
-                              </div>
-                            </div>
-                          )}
                           {d.adults != null && (
                             <div><span className="font-medium text-[#111827]">Guests:</span> {d.adults} adult{d.adults > 1 ? "s" : ""}{d.children ? `, ${d.children} child` : ""}</div>
+                          )}
+                          {d.startDate && d.endDate && (
+                            <div className="flex items-center gap-1.5 rounded-full border border-[#74a2b4]/40 bg-[#74a2b4]/8 px-3 py-1 w-fit">
+                              <BedDouble className="h-4 w-4 shrink-0 text-[#74a2b4]" />
+                              <span className="text-xs font-semibold uppercase tracking-wide text-[#74a2b4]">Stay</span>
+                              <span className="text-sm font-semibold text-[#111827] whitespace-nowrap">{d.startDate} ~ {d.endDate}</span>
+                            </div>
                           )}
                         </div>
                         {Array.isArray(d.assigned) && d.assigned.length > 0 && (
