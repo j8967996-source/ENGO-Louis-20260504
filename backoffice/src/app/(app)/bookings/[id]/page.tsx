@@ -130,10 +130,10 @@ export default function BookingDetailPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 overflow-x-hidden">
       {/* Top bar */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 md:gap-3">
           <a href="/bookings" className="text-sm text-[#6b7280] hover:text-[#111827]">
             &larr; Bookings
           </a>
@@ -190,7 +190,7 @@ export default function BookingDetailPage() {
           })()}
         </div>
         {!isNew && booking && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {booking.line_user_id && (booking.status === "draft" || booking.status === "open") && (
               <Button
                 size="sm"
