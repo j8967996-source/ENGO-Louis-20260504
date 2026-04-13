@@ -454,11 +454,11 @@ export default function CalendarPage() {
   const today = todayPH();
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 overflow-x-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-lg font-semibold text-[#111827]">Calendar</h1>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 md:gap-3">
           <button
             onClick={() => {
               const td = todayPH();
@@ -471,7 +471,7 @@ export default function CalendarPage() {
             + Quick Add
           </button>
           <Select value={filterGuide} onValueChange={(v) => setFilterGuide(v ?? "all")}>
-            <SelectTrigger className="h-9 w-[180px] rounded-lg border-[#e5e7eb] bg-white text-sm">
+            <SelectTrigger className="h-9 w-[120px] md:w-[180px] rounded-lg border-[#e5e7eb] bg-white text-sm">
               <SelectValue placeholder="All Guides" />
             </SelectTrigger>
             <SelectContent>
@@ -490,7 +490,7 @@ export default function CalendarPage() {
             <button onClick={prevMonth} className="px-3 py-1.5 text-sm text-[#6b7280] hover:text-[#111827]">
               &larr;
             </button>
-            <span className="min-w-[140px] text-center text-sm font-medium text-[#111827]">
+            <span className="min-w-[100px] md:min-w-[140px] text-center text-sm font-medium text-[#111827]">
               {monthLabel}
             </span>
             <button onClick={nextMonth} className="px-3 py-1.5 text-sm text-[#6b7280] hover:text-[#111827]">
@@ -501,7 +501,7 @@ export default function CalendarPage() {
       </div>
 
       {/* Calendar Grid */}
-      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]" style={{ height: "calc(100vh - 200px)" }}>
+      <div className="overflow-hidden rounded-xl border border-[#e5e7eb] bg-white shadow-sm shadow-black/[0.03]" style={{ height: "calc(100vh - 180px)" }}>
         {/* Day headers */}
         <div className="grid shrink-0 grid-cols-7">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
@@ -665,7 +665,7 @@ export default function CalendarPage() {
       {flightPopover && (
         <div
           ref={flightPopoverRef}
-          className="fixed z-50 w-80 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
+          className="fixed z-50 w-[calc(100vw-2rem)] md:w-80 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
           style={{
             left: Math.min(flightPopover.x, window.innerWidth - 330),
             ...(flightPopover.y > window.innerHeight * 0.6
@@ -719,7 +719,7 @@ export default function CalendarPage() {
       {popover && (
         <div
           ref={popoverRef}
-          className="fixed z-50 w-72 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
+          className="fixed z-50 w-[calc(100vw-2rem)] md:w-72 rounded-xl border border-[#e5e7eb] bg-white p-4 shadow-lg"
           style={{
             left: Math.min(popover.x, window.innerWidth - 300),
             ...(popover.y > window.innerHeight * 0.6

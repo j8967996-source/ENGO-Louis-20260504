@@ -234,10 +234,10 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
   const helperOptions = guides.filter((g) => g.role === "helper");
 
   return (
-    <div className="rounded-xl border border-[#e5e7eb] bg-white p-5 shadow-sm shadow-black/[0.03]">
+    <div className="rounded-xl border border-[#e5e7eb] bg-white p-4 md:p-5 shadow-sm shadow-black/[0.03]">
       <div className="space-y-4">
         {/* Row 1: Dates + Tour Type + Rep + Contact */}
-        <div className="grid gap-3" style={{ gridTemplateColumns: "176px 176px 210px 1fr 1fr" }}>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-[176px_176px_210px_1fr_1fr]">
           <div className="space-y-1.5">
             <Label className="text-xs font-medium text-[#6b7280]">Start Date *</Label>
             <DatePicker value={form.start_date} onChange={(v) => setField("start_date", v)} />
@@ -246,7 +246,7 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
             <Label className="text-xs font-medium text-[#6b7280]">End Date *</Label>
             <DatePicker value={form.end_date} onChange={(v) => setField("end_date", v)} />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 col-span-2 md:col-span-1">
             <Label className="text-xs font-medium text-[#6b7280]">Tour Type *</Label>
             <Select
               value={optionsLoaded ? form.tour_type_id : undefined}
@@ -277,7 +277,7 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
         </div>
 
         {/* Row 2: Group | ERP# | Guides | Helpers */}
-        <div className="grid gap-3" style={{ gridTemplateColumns: "200px 140px 1fr 1fr" }}>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-[200px_140px_1fr_1fr]">
           <div className="space-y-1.5">
             <Label className="text-xs font-medium text-[#6b7280]">Group (Merged)</Label>
             <Select
@@ -320,7 +320,7 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
             <Label className="text-xs font-medium text-[#6b7280]">ERP #</Label>
             <Input value={form.erp_number} onChange={(e) => setField("erp_number", e.target.value)} />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 col-span-2 md:col-span-1">
             <Label className="text-xs font-medium text-[#6b7280]">Guides</Label>
             <div className="flex flex-wrap gap-1.5">
               {guideOptions.map((g) => (
@@ -344,7 +344,7 @@ export function BookingHeader({ booking, isNew, onSaved }: Props) {
               ))}
             </div>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 col-span-2 md:col-span-1">
             <Label className="text-xs font-medium text-[#6b7280]">Helpers</Label>
             <div className="flex flex-wrap gap-1.5">
               {helperOptions.map((g) => (
