@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Badge } from "@/components/ui/badge";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -21,6 +20,7 @@ interface Group {
 export default function GroupsListPage() {
   const supabase = createClient();
   const [groups, setGroups] = useState<Group[]>([]);
+  const [paxByGroup, setPaxByGroup] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -31,7 +31,20 @@ export default function GroupsListPage() {
         .select("id, group_number, start_date, end_date, notes, tour_types(code, name), group_guides(role, guides(name, calendar_color))")
         .order("start_date", { ascending: true });
       if (error) toast.error(error.message);
-      else setGroups((data as unknown as Group[]) || []);
+      else {
+        setGroups((data as unknown as Group[]) || []);
+
+        const { data: guests } = await supabase
+          .from("guests")
+          .select("bookings!inner(group_id)")
+          .eq("is_cancelled", false);
+        const counts: Record<string, number> = {};
+        (guests || []).forEach((g: any) => {
+          const gid = g.bookings?.group_id;
+          if (gid) counts[gid] = (counts[gid] || 0) + 1;
+        });
+        setPaxByGroup(counts);
+      }
       setLoading(false);
     })();
   }, []);
@@ -51,15 +64,16 @@ export default function GroupsListPage() {
               <TableHead>Group #</TableHead>
               <TableHead>Period</TableHead>
               <TableHead>Tour Type</TableHead>
+              <TableHead>Pax</TableHead>
               <TableHead>Guide</TableHead>
               <TableHead>Notes</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading ? (
-              <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">Loading...</TableCell></TableRow>
+              <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground">Loading...</TableCell></TableRow>
             ) : groups.length === 0 ? (
-              <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">No groups</TableCell></TableRow>
+              <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground">No groups</TableCell></TableRow>
             ) : groups.map((g) => (
               <TableRow key={g.id} className="cursor-pointer hover:bg-[#f9fafb]">
                 <TableCell>
@@ -67,6 +81,7 @@ export default function GroupsListPage() {
                 </TableCell>
                 <TableCell className="text-sm">{g.start_date} ~ {g.end_date}</TableCell>
                 <TableCell>{g.tour_types ? `${g.tour_types.code} - ${g.tour_types.name}` : "-"}</TableCell>
+                <TableCell className="text-sm">{paxByGroup[g.id] ?? 0}</TableCell>
                 <TableCell>
                   {g.group_guides?.filter((gg) => gg.role === "guide").map((gg) => (
                     <span key={gg.guides?.name} className="mr-2 inline-flex items-center gap-1 text-sm">
